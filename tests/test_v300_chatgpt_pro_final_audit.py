@@ -79,7 +79,7 @@ def test_p0_01_release_gate_rejects_wheel_missing_entrypoints_and_sdist_missing_
         whl_entries[f"{dist_info}/licenses/{l_rel}"] = (REPO_ROOT / l_rel).read_bytes()
     whl_entries[f"{dist_info}/METADATA"] = (
         f"Metadata-Version: 2.4\nName: academic-research-kernel\nVersion: {ver}\n"
-        "Requires-Python: >=3.10,<3.15\n"
+        "Requires-Python: >=3.10,<3.16\n"
         "License-Expression: LicenseRef-Source-Lineage-1.0\n"
         "Provides-Extra: qa\nProvides-Extra: research\n"
         "Requires-Dist: jsonschema>=4.23,<5\nRequires-Dist: numpy>=1.26,<3\n"

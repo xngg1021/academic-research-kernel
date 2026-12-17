@@ -85,6 +85,14 @@
 23. `academic_scfabric_hardware_probe` — 别名 `academic_compute_probe`，容错探测本机 CPU、GPU 与科学计算库环境并生成可选基准核验记录。
 24. `academic_cross_review` — 别名为 `cross_review_deliberate`。工具对多个模型的评审意见进行稀疏聚类，安排匿名交叉质询，并在汇总意见时保留少数意见及其依据。
 
+## 3.3 候选版的 SQLite 宿主约定
+
+宿主使用 `ResearchStateDB.transaction()` 时，必须在整个写事务期间允许回滚。只有设置了宿主授权回调的连接才会在最外层 `BEGIN IMMEDIATE` 前准备 `EXPLAIN ROLLBACK`。这项预检会触发授权回调，但不实际回滚。宿主拒绝时，ARK 不开启事务。若宿主对事务控制或保存点指令返回 `SQLITE_IGNORE`，ARK 按拒绝处理，保留原有业务权限限制。
+
+宿主中途撤销回滚权限时，ARK 保留原始异常，并在异常链中报告清理错误。ARK 会隔离原连接，不会自动换库。SQLite 此时仍可能持有写锁。设置策略的宿主应保留连接，停止使用尚未关闭的句柄，恢复回滚权限后在原线程调用 `conn.rollback()`。宿主应确认 `conn.in_transaction` 为假再通过 ARK 重试，不能提交失败事务。关闭私有内存库会丢失已有内容。保存点清理失败时，即使调用方捕获了内层异常，外层事务也会中止。
+
+写锁等待最多分为 40 次，总预算取原超时设置和 10 秒中的较小值。若锁在截止后才取得，ARK 将在进入业务代码前回滚。超时为零时，ARK 只尝试一次。该预算不限制清理时间或系统调度延迟。
+
 ## 如何读取判定并保持 3.2 兼容
 
 调用 `cross-review --stage synthesize` 或 `review-panel` 时，调用方应先看 `convergence_status`。`unresolved_count` 只统计少数意见保护账本中的条目。`receipt.convergence.unresolved_issues_count` 还计入尚未裁决的矛盾。CLI 返回 0 可以只表示汇总成功，评审仍可能存在争议。MCP 内联调用若返回汇总结果，调用方应读取 `synthesis.convergence_status`。

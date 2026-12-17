@@ -210,8 +210,8 @@ def main(argv: list[str] | None = None) -> int:
                     s.reconfigure(encoding="utf-8")
                 except Exception:
                     pass
-    if not (3, 10) <= sys.version_info[:2] < (3, 15):
-        print("academic-research-kernel requires Python 3.10–3.14", file=sys.stderr)
+    if not (3, 10) <= sys.version_info[:2] < (3, 16):
+        print("academic-research-kernel requires Python 3.10–3.15", file=sys.stderr)
         return 2
 
     parser = argparse.ArgumentParser(prog="academic-research-kernel", description=__doc__)

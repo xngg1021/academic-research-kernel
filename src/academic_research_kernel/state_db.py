@@ -23,6 +23,7 @@ from ._stdlib import (
     ARK_SQLITE_USER_VERSION,
     DOI_RE,
     _SQLITE_INIT_LOCK,
+    begin_immediate,
     canonical_json,
     configure_sqlite_connection,
     freeze,
@@ -99,6 +100,7 @@ from ._state_execution_auth import (
     _verify_execution_row_dict,
     add_decision_authority,
     build_portable_replay_counts,
+    opt_table_rows,
     canonical_literature_watch_key,
     canonical_payload_from_execution,
     compute_kernel_execution_id,
@@ -568,9 +570,14 @@ def _watch_key(watcher: str, item_key: str) -> str:
     return _validated_doi(raw) if watcher == "retraction" else _require_str_id(raw, "item_key")
 
 
+def _has_table(conn, name):
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
 class _WriteConnection(sqlite3.Connection):
     """Keep transaction control with the manager, including on custom cursors."""
-    _ark_managed = False
+    _ark_managed = _quarantined = False
+    _pending_timeout: int | None = None
     _host_authorizer = _host_trace = None
 
     def set_authorizer(self, authorizer_callback):
@@ -578,17 +585,22 @@ class _WriteConnection(sqlite3.Connection):
         self._host_authorizer = authorizer_callback
 
     def _authorize(self, action, *args):
+        if self._quarantined and not (action == sqlite3.SQLITE_TRANSACTION and args[0] == "ROLLBACK"):
+            return sqlite3.SQLITE_DENY
         if self._ark_managed and (not self.in_transaction or action == sqlite3.SQLITE_TRANSACTION):
             return sqlite3.SQLITE_DENY
-        if self._host_authorizer is not None:
-            return self._host_authorizer(action, *args)
-        return sqlite3.SQLITE_OK
+        if self._host_authorizer is None:
+            return sqlite3.SQLITE_OK
+        decision = self._host_authorizer(action, *args)
+        if action in (sqlite3.SQLITE_TRANSACTION, sqlite3.SQLITE_SAVEPOINT) and decision != sqlite3.SQLITE_OK:
+            return sqlite3.SQLITE_DENY  # IGNORE would silently skip transaction control.
+        return decision
 
     if hasattr(sqlite3.Connection, "blobopen"):
         def blobopen(self, table, column, row, /, *, readonly=False, name="main"):
             # Native BLOB access skips SQL callbacks. Argument conversion may itself roll back.
             handle = super().blobopen(table, column, row, readonly=readonly, name=name)
-            if self._ark_managed and not self.in_transaction:
+            if self._quarantined or (self._ark_managed and not self.in_transaction):
                 handle.close()
                 raise sqlite3.OperationalError("Outer transaction is no longer active")
             return handle
@@ -642,8 +654,7 @@ class ResearchStateDB(_StateCegDecisionMixin):
             self._mem_conn = conn
         elif self.readonly:
             # Verify database exists and carries ARK3 identity immediately without mutating anything
-            conn = self._get_conn()
-            assert conn is not None
+            self._get_conn()
         else:
             assert self._resolved_path is not None
             self._resolved_path.parent.mkdir(parents=True, exist_ok=True)
@@ -741,6 +752,10 @@ class ResearchStateDB(_StateCegDecisionMixin):
             raise RuntimeError("ResearchStateDB is closed")
         conn = self._mem_conn if self._mem_conn is not None else getattr(self._tls, "conn", None)
         if conn is not None:
+            if isinstance(conn, _WriteConnection) and conn._quarantined:
+                if conn.in_transaction:
+                    raise sqlite3.OperationalError("Connection quarantined: restore host permission and roll back")
+                conn._quarantined = False
             configure_sqlite_connection(conn, readonly=self.readonly)
             return conn
         assert self._resolved_path is not None
@@ -794,11 +809,15 @@ class ResearchStateDB(_StateCegDecisionMixin):
             assert isinstance(conn, _WriteConnection)
             conn.set_authorizer(conn._host_authorizer)  # Expire previously prepared COMMITs.
             conn.set_trace_callback(conn._host_trace)
-            conn.execute("BEGIN IMMEDIATE")
-            conn._ark_managed = True
-            self._tls.tx_depth = 1
-            self._tls.tx_failure = None
+            if conn.in_transaction:
+                raise sqlite3.OperationalError("cannot start a transaction within a transaction")
+            if conn._host_authorizer is not None:
+                conn.execute("EXPLAIN ROLLBACK").close()  # Prepare only; policy can still change.
             try:
+                begin_immediate(conn)
+                conn._ark_managed = True
+                self._tls.tx_depth = 1
+                self._tls.tx_failure = None
                 yield conn
                 if self._tls.tx_failure is not None:
                     raise self._tls.tx_failure
@@ -806,10 +825,17 @@ class ResearchStateDB(_StateCegDecisionMixin):
                     raise sqlite3.OperationalError("Outer transaction is no longer active")
                 conn._ark_managed = False
                 conn.execute("COMMIT")
-            except BaseException:
+            except BaseException as primary:
                 conn._ark_managed = False
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                try:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                except sqlite3.Error as cleanup:
+                    conn._quarantined = True
+                    with suppress(sqlite3.ProgrammingError):  # A closed connection cannot be rearmed.
+                        conn.set_authorizer(conn._host_authorizer)  # Expire cached writes, including COMMIT.
+                    cleanup.args = (*cleanup.args, "Connection quarantined: restore host permission and roll back")
+                    raise primary from cleanup
                 raise
             finally:
                 self._tls.tx_depth = 0
@@ -828,11 +854,15 @@ class ResearchStateDB(_StateCegDecisionMixin):
                     raise self._tls.tx_failure
                 conn.execute(f"RELEASE SAVEPOINT {sp}")
             except BaseException as exc:
-                if conn.in_transaction:
-                    conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
-                    conn.execute(f"RELEASE SAVEPOINT {sp}")
-                elif self._tls.tx_failure is None:
+                try:
+                    if conn.in_transaction:
+                        conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                        conn.execute(f"RELEASE SAVEPOINT {sp}")
+                    elif self._tls.tx_failure is None:
+                        self._tls.tx_failure = exc
+                except sqlite3.Error as cleanup:
                     self._tls.tx_failure = exc
+                    raise exc from cleanup
                 raise
             finally:
                 self._tls.tx_depth = depth
@@ -1044,16 +1074,7 @@ class ResearchStateDB(_StateCegDecisionMixin):
 
     def _portable_authority(self, *, ceg_only: bool) -> dict[str, tuple[str, str, Any]]:
         with self._read_snapshot() as conn:
-            imp_map: dict[str, dict[str, Any]] = {}
-            has_imp = (
-                conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='_imported_artifact_meta'"
-                ).fetchone()
-                is not None
-            )
-            if has_imp:
-                for ir in conn.execute("SELECT * FROM _imported_artifact_meta").fetchall():
-                    imp_map[str(ir["artifact_id"])] = dict(ir)
+            imp_map = {str(r["artifact_id"]): dict(r) for r in opt_table_rows(conn, "_imported_artifact_meta")}
             out: dict[str, tuple[str, str, Any]] = {}
             undigested_im: list[dict[str, Any]] = []
             for r in conn.execute("SELECT artifact_id, kind, payload_sha256, payload_json FROM artifacts").fetchall():
@@ -1066,13 +1087,7 @@ class ResearchStateDB(_StateCegDecisionMixin):
                     out[aid] = ("_imported_placeholder", eff_sha, im)
                 else:
                     out[aid] = (str(r["kind"]), str(r["payload_sha256"]), json.loads(str(r["payload_json"])))
-            has_lman = (
-                conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='_imported_ledger_manifest'"
-                ).fetchone()
-                is not None
-            )
-            if has_lman:
+            if _has_table(conn, "_imported_ledger_manifest"):
                 for mr in conn.execute("SELECT manifest_key, expected_sha256, artifact_id FROM _imported_ledger_manifest WHERE artifact_id IS NULL").fetchall():
                     mk = str(mr["manifest_key"])
                     ms = str(mr["expected_sha256"]).lower()
@@ -1618,13 +1633,7 @@ class ResearchStateDB(_StateCegDecisionMixin):
     def get_kernel_execution(self, execution_id: str) -> Optional[dict[str, Any]]:
         eid = _require_str_id(execution_id, "execution_id")
         with self._read_snapshot() as conn:
-            has_tbl = (
-                conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='kernel_executions'"
-                ).fetchone()
-                is not None
-            )
-            if not has_tbl:
+            if not _has_table(conn, "kernel_executions"):
                 return None
             row = conn.execute("SELECT * FROM kernel_executions WHERE execution_id = ?", (eid,)).fetchone()
         if row is None:
@@ -1712,13 +1721,7 @@ class ResearchStateDB(_StateCegDecisionMixin):
             for tbl in tables:
                 rows = conn.execute(f"SELECT * FROM {tbl}").fetchall()
                 dump[tbl] = sorted((dict(r) for r in rows), key=canonical_json)
-            has_bind = (
-                conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifact_execution_bindings'"
-                ).fetchone()
-                is not None
-            )
-            if has_bind:
+            if _has_table(conn, "artifact_execution_bindings"):
                 b_rows = conn.execute(
                     """
                     SELECT artifact_id, execution_id, verification_scope, provenance_tier, ingest_bound_claim_id
@@ -1753,11 +1756,6 @@ class ResearchStateDB(_StateCegDecisionMixin):
                 "_imported_ledger_manifest",
                 "_imported_ledger_uncertainties",
             ):
-                exists_row = conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (opt_tbl,)
-                ).fetchone()
-                if exists_row is not None:
-                    opt_rows = conn.execute(f"SELECT * FROM {opt_tbl}").fetchall()
-                    if opt_rows:
-                        dump[opt_tbl] = sorted((dict(r) for r in opt_rows), key=canonical_json)
+                if opt_rows := opt_table_rows(conn, opt_tbl):
+                    dump[opt_tbl] = sorted((dict(r) for r in opt_rows), key=canonical_json)
             return sha256_hex(canonical_json(dump))

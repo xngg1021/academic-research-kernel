@@ -3,6 +3,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
+import os
 import secrets
 import shutil
 import sqlite3
@@ -100,20 +101,46 @@ def test_key_and_root_drift(host, tmp_path, monkeypatch):
 
 
 def test_file_identity_not_just_path(host, tmp_path):
+    _check_identity_swap(host, tmp_path, close_handles=os.name == "nt")
+
+
+def test_file_identity_with_closed_handles(host, tmp_path):
+    _check_identity_swap(host, tmp_path, close_handles=True)
+
+
+def _check_identity_swap(host, tmp_path, *, close_handles):
+    # Windows denies renaming a directory with open SQLite handles. Keep both
+    # original identities and swap the real databases, even on that platform.
     batch = tmp_path / "batch"
     other = tmp_path / "other"
     with host("batch") as session, host("other") as independent:
         other_id = independent.call(PERCENT, ARGS)["execution_id"]
+        if close_handles:
+            session._db.close()
+            independent._db.close()
         saved = tmp_path / "saved"
         batch.rename(saved)
-        other.rename(batch)
         try:
-            with pytest.raises(ValueError, match="file identity"):
-                session.call(PERCENT, ARGS)
+            other.rename(batch)
+            try:
+                assert not os.path.samestat(session._stat, (batch / "receipts.db").stat())
+                if close_handles:
+                    session._db = ResearchStateDB(batch / "receipts.db", root=tmp_path)
+                try:
+                    with pytest.raises(ValueError, match="file identity"):
+                        session.call(PERCENT, ARGS)
+                    assert count_rows(tmp_path) == 1
+                finally:
+                    if close_handles:
+                        session._db.close()
+            finally:
+                batch.rename(other)
         finally:
-            batch.rename(other)
             saved.rename(batch)
+        if close_handles:
+            session._db = ResearchStateDB(batch / "receipts.db", root=tmp_path)
         own_id = session.call(PERCENT, ARGS)["execution_id"]
+        assert count_rows(tmp_path) == 1
     with ResearchStateDB(batch / "receipts.db", readonly=True) as reader:
         assert reader.get_kernel_execution(other_id) is None
         assert reader.get_kernel_execution(own_id)["execution_id"] == own_id

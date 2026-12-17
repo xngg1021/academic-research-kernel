@@ -92,6 +92,14 @@ JSON-RPC arrays of `1` to `64` items are accepted only when the session has nego
 23. `academic_scfabric_hardware_probe` (alias `academic_compute_probe`) — Degradation-tolerant CPU/GPU/library probe and optional `compute-receipt-1.0` benchmark.
 24. `academic_cross_review` (alias `cross_review_deliberate`) — Multi-model sparse deliberation clustering, $O(N^3)$ derangement, anonymous challenge planning, and minority-protected synthesis.
 
+## SQLite host policy in the 3.3 candidate
+
+A host using `ResearchStateDB.transaction()` must permit rollback for the whole write scope. Only connections with a host authorizer prepare `EXPLAIN ROLLBACK` before the outer `BEGIN IMMEDIATE`; this can call the policy but does not execute a rollback. A refusal stops admission. `SQLITE_IGNORE` cannot safely implement a transaction or savepoint command and is treated as a refusal. The kernel does not override business permissions.
+
+If the host revokes permission mid-transaction, the original failure remains primary and the cleanup failure is chained. The connection is quarantined, not replaced. SQLite may still hold a write lock. The host that set the policy must retain the connection, stop using outstanding handles, restore rollback permission and call `conn.rollback()` on the owning thread. Check that `conn.in_transaction` is false before retrying through ARK. Do not commit the failed operation. Closing a private in-memory database would discard its contents. A failed savepoint cleanup also aborts the outer operation even if the inner error is caught.
+
+A writer uses at most 40 short waits within the smaller of the configured busy timeout and 10 seconds. A late grant is rolled back before the body runs. A zero timeout requests a single immediate attempt. The admission budget is not a hard deadline on cleanup or OS scheduling.
+
 ## Reading the result without changing the 3.2 contract
 
 For `cross-review --stage synthesize` and `review-panel`, use `convergence_status` to decide whether the review converged. `unresolved_count` counts entries in the minority-protected ledger only. `receipt.convergence.unresolved_issues_count` also counts contradictions not yet adjudicated. CLI exit 0 can mean that synthesis ran successfully while the review is still contested. For inline MCP responses, read `synthesis.convergence_status` when synthesis is present.

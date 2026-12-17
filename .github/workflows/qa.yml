@@ -1,7 +1,7 @@
 name: Skill correctness QA
 on:
   push:
-    branches: [main, exp/occam-stdlib]
+    branches: [main, exp/occam-stdlib, feat/v3.3.0]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled]
   workflow_dispatch:
@@ -30,6 +30,21 @@ jobs:
           - os: ubuntu-latest
             arch: x86_64
             python: '3.14'
+            full_qa: 'false'
+            python_utf8: '1'
+          - os: ubuntu-latest
+            arch: x86_64
+            python: '3.15'
+            full_qa: 'false'
+            python_utf8: '1'
+          - os: ubuntu-latest
+            arch: x86_64
+            python: '3.11'
+            full_qa: 'false'
+            python_utf8: '1'
+          - os: ubuntu-latest
+            arch: x86_64
+            python: '3.13'
             full_qa: 'false'
             python_utf8: '1'
           - os: ubuntu-24.04-arm
@@ -61,19 +76,24 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
           cache: pip
           cache-dependency-path: |
             requirements-qa.txt
             pyproject.toml
-      - run: |
-          python -m pip install -r requirements-qa.txt
-          python -m pip install --no-build-isolation --no-deps .
+      - name: Install QA dependencies
+        run: python -m pip install -r requirements-qa.txt
+      - name: Install the project
+        run: python -m pip install --no-build-isolation --no-deps .
+      - name: Check installed dependencies
+        run: python -m pip check
       - name: Verify runtime Python version and architecture
         run: |
-          python -c "import platform, sys; v=f'{sys.version_info.major}.{sys.version_info.minor}'; m=platform.machine().lower(); assert v == '${{ matrix.python }}', (v, '${{ matrix.python }}'); exp_arm = ('${{ matrix.arch }}' == 'arm64'); assert (('arm' in m or 'aarch64' in m) == exp_arm), (m, '${{ matrix.arch }}')"
+          python -c "import platform,sys,sysconfig; v=platform.python_version_tuple()[:2]; a=platform.machine().lower(); print(v,a,sysconfig.get_platform()); assert '.'.join(v)=='${{ matrix.python }}'; assert a in {'arm64':('arm64','aarch64'),'x86_64':('amd64','x86_64')}['${{ matrix.arch }}']"
       - name: Check committed patch whitespace
         if: matrix.full_qa == 'true'
         shell: bash
@@ -89,7 +109,27 @@ jobs:
       - name: Run offline doctor diagnostic
         run: academic-research-kernel doctor --json
       - name: Run full pytest suite
-        run: python -m pytest -q tests
+        run: python -m pytest -q -rs --strict-markers --strict-config --junitxml=qa-tests.xml tests
+      - name: Verify suite inventory and known capability skips
+        shell: bash
+        run: |
+          python -I - <<'PY'
+          from collections import Counter
+          import sys, xml.etree.ElementTree as ET
+          cases = ET.parse('qa-tests.xml').findall('.//testcase')
+          assert len(cases) >= 1516, len(cases)
+          actual = Counter((c.get('classname').split('.')[-1], c.get('name')) for c in cases if c.find('skipped') is not None)
+          allowed = Counter()
+          if sys.version_info[:2] == (3, 10):
+              for key in ('prior', 'after', 'during_argument'):
+                  allowed['test_v330_raw_rollback', f'test_incremental_blob_cannot_commit_after_rollback[{key}]'] = 1
+              for key in ('130-127-None', '130-31-None', '130-128-16'):
+                  allowed['test_v330_prefetch', f'test_repeat_ceg_uses_batched_reads[{key}]'] = 1
+          assert actual == allowed, (actual, allowed)
+          print('Test cases:', len(cases), 'capability skips:', sum(actual.values()))
+          PY
+      - name: Run replay examples against the installed package
+        run: python -IB -m doctest docs/maintenance/ark-3.3.0/REPLAY.zh-CN.md
       - name: Verify upstream skill authoring standards
         run: python -m pytest -q -k "not test_at_least_the_expected_population" tests/upstream/hermes_authoring_standards.py
 
@@ -102,6 +142,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.12'
@@ -116,10 +157,28 @@ jobs:
           uv build --no-create-gitignore
           uv run --frozen --extra qa --no-editable python -m twine check --strict dist/*
           PYTHONPATH=src python -m academic_research_kernel.release_gate --package-acceptance --dist dist
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - name: Collect shipped tests and exercise host fixtures outside the checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --frozen --extra qa --extra research --no-editable python -I - <<'PY'
+          import subprocess, sys, tarfile, tempfile
+          from pathlib import Path
+          archive, = Path('dist').glob('*.tar.gz')
+          with tempfile.TemporaryDirectory() as tmp:
+              with tarfile.open(archive, 'r:gz') as src:
+                  src.extractall(tmp, filter='data')
+              root, = Path(tmp).iterdir()
+              cmd = [sys.executable, '-IB', '-m', 'pytest', '-q', '-p', 'no:cacheprovider']
+              subprocess.run(cmd + ['--collect-only', 'tests'], cwd=root, check=True, stdout=subprocess.DEVNULL)
+              subprocess.run(cmd + ['tests/test_v330_dependencies.py', 'tests/test_v330_meta_host.py',
+                                    'tests/test_v330_session_host.py'], cwd=root, check=True)
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: distribution-candidate
           path: dist/
+          if-no-files-found: error
 
   distribution-install:
     needs: distribution-build
@@ -129,24 +188,40 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
+            arch: x86_64
             python: '3.10'
           - os: ubuntu-latest
+            arch: x86_64
             python: '3.12'
           - os: ubuntu-latest
+            arch: x86_64
             python: '3.14'
+          - os: ubuntu-24.04-arm
+            arch: arm64
+            python: '3.12'
+          - os: windows-11-arm
+            arch: arm64
+            python: '3.12'
           - os: macos-latest
+            arch: arm64
             python: '3.12'
           - os: windows-latest
+            arch: x86_64
             python: '3.12'
+          - os: windows-11-arm
+            arch: arm64
+            python: '3.15'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: ${{ matrix.python }}
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+          architecture: ${{ matrix.arch == 'arm64' && 'arm64' || 'x64' }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: distribution-candidate
+          digest-mismatch: error
           path: dist/
       - name: Out-of-tree isolated wheel install and CLI/MCP smoke verification
         shell: bash
@@ -159,6 +234,7 @@ jobs:
             VP=".isolated-venv/Scripts/python.exe"
           fi
           "$VP" -m pip install dist/*.whl
+          "$VP" -m pip check
           mkdir -p out-of-tree-smoke
           cd out-of-tree-smoke
           "../$VP" -m academic_research_kernel doctor --json > doctor.json
@@ -166,3 +242,20 @@ jobs:
           "../$VP" -m academic_research_kernel research skill --output ./skill-export
           test -s ./skill-export/SKILL.md
           test -s ./skill-export/references/paper-extraction.schema.json
+          "../$VP" -IB - <<'PY'
+          import platform, sys, sysconfig
+          from pathlib import Path
+          from academic_research_kernel import __version__, release_gate as gate
+          assert sys.prefix != sys.base_prefix
+          assert Path(gate.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
+          print(platform.python_version(), platform.machine(), sysconfig.get_platform())
+          assert '.'.join(platform.python_version_tuple()[:2]) == '${{ matrix.python }}'
+          assert platform.machine().lower() in {'arm64': ('arm64','aarch64'), 'x86_64': ('amd64','x86_64')}['${{ matrix.arch }}']
+          print(gate.run_command_smoke([sys.executable, '-I', '-m', 'academic_research_kernel'], __version__))
+          exe = gate._venv_console_script(Path(sys.prefix), 'academic-research-kernel-mcp')
+          print(gate.run_standalone_mcp_smoke([str(exe)], __version__))
+          from math import isclose
+          from academic_research_kernel.mcp_server import replay_quantitative
+          result = replay_quantitative('academic_recompute_statistics', {'kind': 'power', 'params': {'d': 0.5, 'n1': 30}})
+          assert isclose(result['outputs']['recomputed'], 0.47789652076016453, abs_tol=1e-10, rel_tol=0)
+          PY

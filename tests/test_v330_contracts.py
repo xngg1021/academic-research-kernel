@@ -11,6 +11,40 @@ from academic_research_kernel import cli, cross_review as cr, mcp_server as mcp
 from academic_research_kernel import _state_execution_auth as auth, state_db
 
 
+def test_generated_plan_example_is_a_valid_finding(tmp_path, monkeypatch):
+    from jsonschema import Draft7Validator
+
+    schema = Path(__file__).resolve().parents[1] / 'schemas' / 'review-finding.schema.json'
+    validator = Draft7Validator(json.loads(schema.read_text(encoding='utf-8')))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('ARK_WORKSPACE_ROOT', str(tmp_path))
+    task = tmp_path / 'task.md'
+    task.write_text('Review an example.', encoding='utf-8')
+    seats = [cr.ParticipantSpec(k, executor='mock') for k in ('a', 'b')]
+    cr.stage_plan(tmp_path / 'stream', task, seats)
+    for seat in seats:
+        prompt = (tmp_path / 'stream' / f'prompt-{seat.id}.txt').read_text(encoding='utf-8')
+        example, _ = json.JSONDecoder().raw_decode(prompt.split('Example:', 1)[1].lstrip())
+        finding, = example['findings']
+        validator.validate(finding)
+        assert not validator.is_valid({k: v for k, v in finding.items() if k != 'kind'})
+
+
+@pytest.mark.parametrize('minor, allowed', [(9, False), (10, True), (15, True), (16, False)])
+def test_cli_version_boundaries(minor, allowed, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(cli, 'sys', SimpleNamespace(
+        version_info=(3, minor, 0), platform='linux', stderr=sys.stderr))
+    if allowed:
+        with pytest.raises(SystemExit) as exit_info:
+            cli.main(['--version'])
+        assert exit_info.value.code == 0
+    else:
+        assert cli.main(['--version']) == 2
+        assert '3.10–3.15' in capsys.readouterr().err
+
+
 def test_material_kinds_have_one_immutable_source():
     # Admission and transport must not maintain parallel copies of this vocabulary.
     assert state_db.ALLOWED_ARTIFACT_KINDS is auth.ALLOWED_PORTABLE_ARTIFACT_KINDS

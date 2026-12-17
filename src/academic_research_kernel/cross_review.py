@@ -84,7 +84,7 @@ Read the task specification at: {task_path}
 
 1. Write your full human-readable review report to: {out_path}
 2. Write your structured findings JSON to: {findings_path}
-   Required JSON object format:
+   Choose kind from bug, security, invariant, perf, spec_mismatch, suggestion and severity from P0–P3. Example:
    {{
      "findings": [
        {{
@@ -92,7 +92,8 @@ Read the task specification at: {task_path}
          "target": "relative/path/to/file.py",
          "issue_key": "short-canonical-slug",
          "polarity": "present",
-         "severity": "P0 | P1 | P2",
+         "kind": "bug",
+         "severity": "P1",
          "claim": "Concise falsifiable defect statement",
          "evidence": ["relative/path/to/file.py:42"]
        }}
@@ -130,6 +131,10 @@ class ParticipantSpec:
     role: Optional[str] = None
 
 
+def _write_review_json(path: Path, data: Any) -> None:
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def validate_participant_id(raw_id: str) -> str:
     s = str(raw_id or "").strip()
     if not PARTICIPANT_ID_RE.fullmatch(s):
@@ -138,13 +143,7 @@ def validate_participant_id(raw_id: str) -> str:
 
 
 def dedup_preserve_order(items: Iterable[str]) -> list[str]:
-    seen: set[str] = set()
-    out: list[str] = []
-    for x in items:
-        if x not in seen:
-            seen.add(x)
-            out.append(x)
-    return out
+    return list(dict.fromkeys(items))
 
 
 def pairings(models: list[str]) -> list[tuple[str, str]]:
@@ -532,7 +531,7 @@ def load_or_extract_findings(stream_dir: Path, model_key: str) -> dict[str, Any]
                 d["provenance"] = "model_written"
                 normalized.append(d)
         out = {"findings": normalized}
-        sidecar.write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _write_review_json(sidecar, out)
         return out
 
     # Conservative fallback: extract explicit `[P0|P1|P2] path/file.py: claim` bullets only when file token is plausible
@@ -555,7 +554,7 @@ def load_or_extract_findings(stream_dir: Path, model_key: str) -> dict[str, Any]
             "provenance": "synthetic_fallback",
         })
     out = {"findings": synth}
-    sidecar.write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _write_review_json(sidecar, out)
     return out
 
 
@@ -741,7 +740,7 @@ def stage_plan(
         "missing_models": missing_models,
         "plan_statuses": statuses,
     }
-    manifest_p.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _write_review_json(manifest_p, manifest)
     return {
         "stage": "plan",
         "run_id": run_id,
@@ -831,67 +830,41 @@ def plan_challenges(
             break
         if ctype == "contradiction":
             reviewer = _pick_uninvolved_reviewer(obj["raised_by"])
-            if reviewer is None:
-                skipped.append({
-                    "challenge_id": f"C{len(challenges) + len(skipped) + 1:02d}",
-                    "issue_id": obj["issue_id"],
-                    "target": obj["target"],
-                    "reason": "all_participants_involved",
-                })
-                continue
-            c_props, c_map = _anon_proposals(obj["claims"])
-            c_bundle = {
-                "title": f"Contradiction adjudication on {obj['target']}",
-                "target": obj["target"],
-                "proposals": c_props,
-            }
-            challenges.append({
-                "challenge_id": f"C{len(challenges) + 1:02d}",
-                "type": "contradiction",
-                "issue_id": obj["issue_id"],
-                "target": obj["target"],
-                "reviewer": reviewer,
-                "run_id": run_id,
-                "task_sha256": task_sha256,
-                "bundle_sha256": sha256_hex(canonical_json(c_bundle)),
-                "proposal_map": c_map,
-                "bundle": c_bundle,
-            })
+            reason = "all_participants_involved"
+            title = f"Contradiction adjudication on {obj['target']}"
         else:
             author = obj["raised_by"][0]
             avail = [m for m in models if m != author and m not in set(missing_models)]
             if not avail:
                 avail = [m for m in models if m != author]
             fresh = [m for m in avail if m not in used_reviewers]
-            pool_cands = fresh or avail
-            if not pool_cands:
-                skipped.append({
-                    "challenge_id": f"C{len(challenges) + len(skipped) + 1:02d}",
-                    "issue_id": obj["issue_id"],
-                    "target": obj["target"],
-                    "reason": "no_uninvolved_reviewer",
-                })
-                continue
-            best_rev = max(pool_cands, key=lambda c: weights.get((c, author), 0.0))
-            used_reviewers.add(best_rev)
-            s_props, s_map = _anon_proposals(obj["claims"])
-            s_bundle = {
-                "title": f"Independent verification of high-severity singleton on {obj['target']}",
-                "target": obj["target"],
-                "proposals": s_props,
-            }
-            challenges.append({
-                "challenge_id": f"C{len(challenges) + 1:02d}",
-                "type": "singleton_audit",
+            reviewer = max(fresh or avail, key=lambda c: weights.get((c, author), 0.0), default=None)
+            if reviewer is not None:
+                used_reviewers.add(reviewer)
+            reason = "no_uninvolved_reviewer"
+            title = f"Independent verification of high-severity singleton on {obj['target']}"
+        if reviewer is None:
+            skipped.append({
+                "challenge_id": f"C{len(challenges) + len(skipped) + 1:02d}",
                 "issue_id": obj["issue_id"],
                 "target": obj["target"],
-                "reviewer": best_rev,
-                "run_id": run_id,
-                "task_sha256": task_sha256,
-                "bundle_sha256": sha256_hex(canonical_json(s_bundle)),
-                "proposal_map": s_map,
-                "bundle": s_bundle,
+                "reason": reason,
             })
+            continue
+        proposals, proposal_map = _anon_proposals(obj["claims"])
+        bundle = {"title": title, "target": obj["target"], "proposals": proposals}
+        challenges.append({
+            "challenge_id": f"C{len(challenges) + 1:02d}",
+            "type": ctype,
+            "issue_id": obj["issue_id"],
+            "target": obj["target"],
+            "reviewer": reviewer,
+            "run_id": run_id,
+            "task_sha256": task_sha256,
+            "bundle_sha256": sha256_hex(canonical_json(bundle)),
+            "proposal_map": proposal_map,
+            "bundle": bundle,
+        })
 
     if cfg.get("use_derangement") and len(challenges) < max_challenges:
         for reviewer, target_seat in max_weight_derangement(models, weights):
@@ -950,20 +923,14 @@ def stage_merge(
         for m in models
         if (stream_dir / f"findings-{m}.json").is_file()
     }
-    (stream_dir / "issue-registry.json").write_text(
-        json.dumps(registry, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    _write_review_json(stream_dir / "issue-registry.json", registry)
     if manifest_p.is_file() and isinstance(manifest, dict):
         manifest["registry_sha256"] = sha256_hex(canonical_json(registry))
         manifest["challenge_plan_sha256"] = registry["metadata"]["challenge_plan_sha256"]
-        manifest_p.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (stream_dir / "challenge-plan.json").write_text(
-        json.dumps(challenges, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+        _write_review_json(manifest_p, manifest)
+    _write_review_json(stream_dir / "challenge-plan.json", challenges)
     if skipped:
-        (stream_dir / "challenge-skipped.json").write_text(
-            json.dumps(skipped, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-        )
+        _write_review_json(stream_dir / "challenge-skipped.json", skipped)
     summary_lines = [
         f"# Issue Graph Summary ({mode})",
         "",
@@ -1036,7 +1003,7 @@ def stage_challenge(
             bundle_p = stream_dir / f"bundle-{cid}.json"
             out_p = stream_dir / f"challenge-reply-{cid}-{rev_id}.md"
             prompt_p = stream_dir / f"prompt-challenge-{cid}-{rev_id}.txt"
-            bundle_p.write_text(json.dumps(item["bundle"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            _write_review_json(bundle_p, item["bundle"])
             prompt_p.write_text(
                 CHALLENGE_PROMPT_TEMPLATE.format(task_path=task_file, bundle_path=bundle_p, out_path=out_p),
                 encoding="utf-8",
@@ -1674,12 +1641,8 @@ def stage_synthesize(stream_dir: Path) -> dict[str, Any]:
         reply_rejections=reply_rejections,
     )
 
-    (stream_dir / "unresolved-ledger.json").write_text(
-        json.dumps(syn["unresolved_ledger"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-    (stream_dir / "review-run-receipt.json").write_text(
-        json.dumps(syn["receipt"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    _write_review_json(stream_dir / "unresolved-ledger.json", syn["unresolved_ledger"])
+    _write_review_json(stream_dir / "review-run-receipt.json", syn["receipt"])
 
     md = [
         "# Multi-Model Cross-Review Deliberation Report (v2 Sparse Deliberation)",
