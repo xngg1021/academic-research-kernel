@@ -91,3 +91,15 @@ JSON-RPC arrays of `1` to `64` items are accepted only when the session has nego
 22. `academic_retraction_watch` — Check DOI retraction and correction deltas using SQLite state and compare-and-swap ordering.
 23. `academic_scfabric_hardware_probe` (alias `academic_compute_probe`) — Degradation-tolerant CPU/GPU/library probe and optional `compute-receipt-1.0` benchmark.
 24. `academic_cross_review` (alias `cross_review_deliberate`) — Multi-model sparse deliberation clustering, $O(N^3)$ derangement, anonymous challenge planning, and minority-protected synthesis.
+
+## Reading the result without changing the 3.2 contract
+
+For `cross-review --stage synthesize` and `review-panel`, use `convergence_status` to decide whether the review converged. `unresolved_count` counts entries in the minority-protected ledger only. `receipt.convergence.unresolved_issues_count` also counts contradictions not yet adjudicated. CLI exit 0 can mean that synthesis ran successfully while the review is still contested. For inline MCP responses, read `synthesis.convergence_status` when synthesis is present.
+
+| Findings | Ledger count | Receipt count | Status |
+|---|---:|---:|---|
+| Two reviewers agree, no pending questions | 0 | 0 | `CONVERGED` |
+| Two disagree, no uninvolved reviewer | 0 | 1 | `UNRESOLVED_CONTESTED` |
+| A third reviewer is assigned but has not replied | 0 | 1 | `PARTIAL_PROGRESS` |
+
+A `supported` claim can have only caller-asserted support. Read `valid`, `errors` and `provenance_summary` together. Default validation checks structure and bindings. `strict_provenance` requires authenticated execution support for supported claims. One authenticated edge can coexist with an external edge. Neither validates arbitrary prose. A portable copy cannot authenticate its own origin. On MCP, a successful tool call can return `valid: false`; on the CLI check both the exit code and the validation report.

@@ -46,6 +46,37 @@ def _norm_authors(work) -> set:
     return names
 
 
+def _year(work):
+    return str(work.get('year') or work.get('publication_year') or '').strip()
+
+
+class _TitleGroup:
+    def __init__(self, first):
+        self.titles = []
+        self.first_author = {}
+        self.first_author_year = {}
+        self.add(first, _norm_authors(first), _year(first))
+
+    def add(self, work, authors, year):
+        pos = len(self.titles)
+        self.titles.append(work.get('title'))
+        for author in authors:
+            self.first_author.setdefault(author, pos)
+            self.first_author_year.setdefault((author, year), pos)
+
+    def match(self, authors, year):
+        # Only kept rows are indexed. Minimum position reproduces first-hit order,
+        # even when different authors or exact and missing years match different rows.
+        end = best = len(self.titles)
+        for author in authors:
+            if year:
+                best = min(best, self.first_author_year.get((author, year), end),
+                           self.first_author_year.get((author, ''), end))
+            else:
+                best = min(best, self.first_author.get(author, end))
+        return best if best < end else None
+
+
 def deduplicate_works(works: list) -> dict:
     """保留首见条目；DOI 确定的重复记入 removed；无 DOI 同标题仅在同作者同年份
     证据下判重，其余降级为 title_candidates 候选关系（双方保留）。"""
@@ -73,35 +104,29 @@ def deduplicate_works(works: list) -> dict:
             unidentified += 1
             kept.append(work)
             continue
-        matches = title_index.get(title)
-        if not matches:
-            title_index[title] = [work]
+        group = title_index.get(title)
+        if group is None:
+            title_index[title] = work  # No author/year evidence needed until a collision.
             kept.append(work)
             continue
-        # LA-01: 同标题候选判断 —— 作者交集非空且年份一致（或任一方缺年份）才判重
-        duplicate = None
-        for earlier in matches:
-            author_overlap = bool(_norm_authors(work) & _norm_authors(earlier))
-            work_year = str(work.get('year') or work.get('publication_year') or '').strip()
-            earlier_year = str(earlier.get('year') or earlier.get('publication_year') or '').strip()
-            year_ok = (work_year == earlier_year) or not (work_year and earlier_year)
-            if author_overlap and year_ok:
-                duplicate = earlier
-                break
+        if not isinstance(group, _TitleGroup):
+            title_index[title] = group = _TitleGroup(group)
+        authors, year = _norm_authors(work), _year(work)
+        duplicate = group.match(authors, year)
         if duplicate is not None:
             removed.append({
                 'work': work,
                 'key': 'title:' + title,
                 'reason': 'same-title',
-                'duplicate_of': duplicate.get('title'),
+                'duplicate_of': group.titles[duplicate],
             })
         else:
+            group.add(work, authors, year)
             candidates.append({
                 'title': title,
                 'note': '同标题但作者/年份证据不一致，双方均保留，待人工核对',
-                'works': [earlier.get('title') for earlier in matches] + [work.get('title')],
+                'works': group.titles.copy(),  # Each public candidate owns its full prefix.
             })
-            title_index[title].append(work)
             kept.append(work)
     return {
         'kept': kept,

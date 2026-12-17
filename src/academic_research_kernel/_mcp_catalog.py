@@ -121,7 +121,8 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "claim_evidence_validate",
-        "description": "Validate a ClaimEvidenceGraph JSON document against canonical schema and anchor rules.",
+        "description": "Validate graph structure and bindings. Read provenance_summary for the source of support; "
+                       "strict_provenance checks execution provenance, not the truth of claim text.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,
@@ -454,7 +455,8 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "academic_cross_review",
-        "description": "Run deterministic multi-model sparse deliberation clustering, anonymous challenge planning, and minority-protected synthesis.",
+        "description": "Cluster findings and plan anonymous challenges. When replies are supplied, check "
+                       "synthesis.convergence_status, not just the size of the unresolved ledger.",
         "inputSchema": {
             "type": "object",
             "additionalProperties": False,

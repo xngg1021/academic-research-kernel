@@ -72,12 +72,11 @@ def _register_kernel_execution(
     out_sha = sha256_hex(canonical_json(clean_outputs))
     exec_at = executed_at or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     exec_id = compute_kernel_execution_id(tool_name, __version__, verification_scope, consistent, exec_at, in_sha, out_sha)
-    raw_db = args.get("db_path")
-    rec_args = (exec_id, tool_name, __version__, verification_scope, consistent, exec_at, clean_inputs, clean_outputs)
-    if raw_db is not None and str(raw_db).strip() not in ("", ":memory:"):
-        _with_db(args, lambda db: db.record_kernel_execution(*rec_args))
-    else:
-        get_session_db().record_kernel_execution(*rec_args)
+
+    def save(db: ResearchStateDB) -> None:
+        db.record_kernel_execution(exec_id, tool_name, __version__, verification_scope, consistent, exec_at, clean_inputs, clean_outputs)
+
+    _with_db(args, save)
     out = dict(result)
     out["execution_id"] = exec_id
     out["verification_scope"] = verification_scope
@@ -152,7 +151,7 @@ from ._mcp_catalog import (
     _call_with_deadline, _cancel_stream_chain, _check_finite, _drain_prebuffered_chain, _invoke_deadline,
     _posix_ready_read, _probe_underlying_fd, _reap_deadline_worker, _validate_tool_arguments, _win_cancel_fd_io, _win_poll_pipe_fd, _windows_socket_reader,
 )
-from ._mcp_quant_handlers import _canonical_payload_from_execution, _resolve_executed_artifact_payload
+from ._mcp_quant_handlers import _canonical_payload_from_execution, _replay_quantitative, _resolve_executed_artifact_payload
 from ._mcp_handlers import (
     _ALLOWED_BINDING_KEYS, _ALLOWED_INLINE_STATE_KEYS, _UNSUPPORTED_BINDING_HINTS,
     _redact_blind_scan_report, _resolve_bound_claim_stance, _trace_inline_lineage_graph,
@@ -162,6 +161,10 @@ from ._mcp_handlers import (
 
 def handle_tool_call(name: str, args: Mapping[str, Any] | None = None) -> dict[str, Any]:
     return dispatch_mcp_tool(name, args, sys.modules[__name__])
+
+
+def replay_quantitative(name: str, inputs: Mapping[str, Any]) -> dict[str, Any]:
+    return _replay_quantitative(name, inputs, sys.modules[__name__])
 
 
 MAX_BLANK_PREAMBLE_BYTES = 64

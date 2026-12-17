@@ -84,3 +84,15 @@
 22. `academic_retraction_watch` — 以 SQLite 保存监测状态，按比较并交换的顺序控制检查 DOI 的撤稿与更正增量。
 23. `academic_scfabric_hardware_probe` — 别名 `academic_compute_probe`，容错探测本机 CPU、GPU 与科学计算库环境并生成可选基准核验记录。
 24. `academic_cross_review` — 别名为 `cross_review_deliberate`。工具对多个模型的评审意见进行稀疏聚类，安排匿名交叉质询，并在汇总意见时保留少数意见及其依据。
+
+## 如何读取判定并保持 3.2 兼容
+
+调用 `cross-review --stage synthesize` 或 `review-panel` 时，调用方应先看 `convergence_status`。`unresolved_count` 只统计少数意见保护账本中的条目。`receipt.convergence.unresolved_issues_count` 还计入尚未裁决的矛盾。CLI 返回 0 可以只表示汇总成功，评审仍可能存在争议。MCP 内联调用若返回汇总结果，调用方应读取 `synthesis.convergence_status`。
+
+| 评审输入 | 账本条数 | 回执未决数 | 状态 |
+|---|---:|---:|---|
+| 两席一致，没有待处理质询 | 0 | 0 | `CONVERGED` |
+| 两席相反，没有独立评审者 | 0 | 1 | `UNRESOLVED_CONTESTED` |
+| 第三席已接到质询但尚未回复 | 0 | 1 | `PARTIAL_PROGRESS` |
+
+`支持` 状态 `supported` 可能完全来自外部登记。调用方应结合 `valid` 和 `errors` 检查 `provenance_summary`。默认校验检查结构与绑定关系；`strict_provenance` 要求获得支持的主张具有经过核验的内核执行依据。一条已认证支持边可以与外部支持边共存。两种模式都不判断任意自然语言主张的真假。可移植副本本身不能认证来源。MCP 工具调用成功时仍可能返回 `valid: false`；CLI 调用方还需核对退出码和校验报告。

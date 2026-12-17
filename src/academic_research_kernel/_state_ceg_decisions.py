@@ -85,6 +85,21 @@ def _reconcile_claim_display(conn, cid, previous, current, *, new_contradiction=
                      (canonical_json(profile), cid))
 
 
+def _would_cycle(conn, src, dst):
+    return src == dst or conn.execute(
+        """
+        WITH RECURSIVE reach(node) AS (
+            SELECT ?
+            UNION
+            SELECT e.dst_claim_id FROM claim_edges e
+            JOIN reach r ON e.src_claim_id = r.node
+            WHERE e.relation IN ('depends_on', 'refines')
+        )
+        SELECT 1 FROM reach WHERE node = ? LIMIT 1
+        """, (dst, src),
+    ).fetchone() is not None
+
+
 class _StateCegDecisionMixin(_StatePortableIOMixin):
     """Extracted CEG and Decision Ledger methods mixed into ResearchStateDB."""
 
@@ -231,22 +246,7 @@ class _StateCegDecisionMixin(_StatePortableIOMixin):
                     )
 
             for dst in dep_list:
-                if cid == dst:
-                    raise ValueError(f"Cycle detected in claim_edges: adding {cid!r} -> {dst!r} creates a loop")
-                cyc_row = conn.execute(
-                    """
-                    WITH RECURSIVE reach(node) AS (
-                        SELECT ?
-                        UNION
-                        SELECT e.dst_claim_id FROM claim_edges e
-                        JOIN reach r ON e.src_claim_id = r.node
-                        WHERE e.relation IN ('depends_on', 'refines')
-                    )
-                    SELECT 1 FROM reach WHERE node = ? LIMIT 1
-                    """,
-                    (dst, cid),
-                ).fetchone()
-                if cyc_row is not None:
+                if _would_cycle(conn, cid, dst):
                     raise ValueError(f"Cycle detected in claim_edges: adding {cid!r} -> {dst!r} creates a loop")
                 conn.execute(
                     """
@@ -293,22 +293,8 @@ class _StateCegDecisionMixin(_StatePortableIOMixin):
                 for cid, status in statuses.items():
                     _reconcile_claim_display(conn, cid, status, "contested" if status == "supported" else status,
                                              new_contradiction=True)
-            if rel in ("depends_on", "refines"):
-                row = conn.execute(
-                    """
-                    WITH RECURSIVE reach(node) AS (
-                        SELECT ?
-                        UNION
-                        SELECT e.dst_claim_id FROM claim_edges e
-                        JOIN reach r ON e.src_claim_id = r.node
-                        WHERE e.relation IN ('depends_on', 'refines')
-                    )
-                    SELECT 1 FROM reach WHERE node = ? LIMIT 1
-                    """,
-                    (dst, src),
-                ).fetchone()
-                if row is not None:
-                    raise ValueError(f"Cycle detected in claim_edges: adding {src!r} -> {dst!r} ({rel}) creates a loop")
+            if rel in ("depends_on", "refines") and _would_cycle(conn, src, dst):
+                raise ValueError(f"Cycle detected in claim_edges: adding {src!r} -> {dst!r} ({rel}) creates a loop")
             conn.execute(
                 """
                 INSERT INTO claim_edges (src_claim_id, dst_claim_id, relation)

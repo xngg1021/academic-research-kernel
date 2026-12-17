@@ -1280,10 +1280,6 @@ def ceg_merge_errors(doc: Mapping[str, Any], snapshot: Mapping[str, Any]) -> lis
     rels_list = list(raw_rels.values()) if isinstance(raw_rels, Mapping) else (list(raw_rels) if isinstance(raw_rels, list) else [])
     uncs_list = list(raw_uncs) if isinstance(raw_uncs, list) else []
 
-    support_to_stance = {
-        "supported": "supports", "supports": "supports", "support": "supports", "verified_by": "supports",
-        "contradicted": "contradicts", "contradicts": "contradicts", "refuted": "contradicts", "refutes": "contradicts",
-    }
     referenced_ev_ids = {eid for edge in edges_list if isinstance(edge, Mapping)
                          and (eid := str(edge.get("evidence_id") or edge.get("source_id") or ""))}
 
@@ -1299,14 +1295,10 @@ def ceg_merge_errors(doc: Mapping[str, Any], snapshot: Mapping[str, Any]) -> lis
         ev_id = str(anc.get("id") or anc.get("evidence_id") or "")
         if not ev_id:
             continue
-        has_meta = "metadata" in anc and isinstance(anc.get("metadata"), Mapping)
-        ameta = dict(anc["metadata"]) if has_meta else {}
         is_linked = ev_id in referenced_ev_ids
         resolved_aid, _ = resolve_anchor_effective_artifact_id(anc, ev_id, referenced_ev_ids)
         art_id: Optional[str] = resolved_aid if resolved_aid else None
         loc = str(anc.get("locator") or "")
-        rref_anc = thaw(anc["receipt_ref"]) if isinstance(anc.get("receipt_ref"), Mapping) else None
-        extra_ameta = sanitize_business_metadata(ameta)
         collision = ceg_anchor_collision(stored_anchors_by_id, ev_id, ceg_anchor_binding(art_id, loc, anc, linked=is_linked))
         if collision:
             errors.append(collision)
@@ -1317,32 +1309,7 @@ def ceg_merge_errors(doc: Mapping[str, Any], snapshot: Mapping[str, Any]) -> lis
             if old_profile is not None and canonical_json(old_profile) != canonical_json(linked_anchor_profile(anc, ev_id)):
                 errors.append(f"Anchor collision on CEG import for {ev_id!r}: conflicting anchor profile")
         else:
-            u_prof: dict[str, Any] = {
-                "anchor_type": str(anc.get("anchor_type") or "direct_observation"),
-                "has_metadata": has_meta,
-            }
-            if has_meta and art_id is not None:
-                u_sys_ak = sorted(
-                    k for k in ("artifact_id", "artifact_kind", "artifact_provenance_tier", "verification_scope")
-                    if k in ameta and ameta[k] is not None
-                )
-                if u_sys_ak != ["artifact_id", "artifact_kind", "artifact_provenance_tier", "verification_scope"]:
-                    u_prof["present_sys_keys"] = u_sys_ak
-            if "locator" in anc and isinstance(anc["locator"], str):
-                u_prof["locator"] = anc["locator"]
-            if extra_ameta:
-                u_prof["extra_metadata"] = extra_ameta
-            if "content_sha256" not in anc:
-                u_prof["omit_content_sha256"] = True
-            if is_strict_lower_hex64(ameta.get("artifact_sha256")):
-                u_prof["emit_meta_asha"] = True
-            if is_strict_lower_hex64(ameta.get("lineage_receipt_digest")):
-                u_prof["emit_meta_lrd"] = True
-            for opt_uk in ("source_work_id", "excerpt"):
-                if opt_uk in anc and isinstance(anc[opt_uk], str):
-                    u_prof[opt_uk] = anc[opt_uk]
-            if isinstance(rref_anc, Mapping):
-                u_prof["receipt_ref"] = dict(rref_anc)
+            u_prof = _unlinked_anchor_profile(anc, art_id)
             if ev_id in stored_anchors_by_id and stored_unlinked.get(ev_id) != canonical_json(u_prof):
                 errors.append(f"Anchor collision on CEG import for {ev_id!r}")
         ev_id_to_art[ev_id] = (art_id, loc)
@@ -1360,33 +1327,11 @@ def ceg_merge_errors(doc: Mapping[str, Any], snapshot: Mapping[str, Any]) -> lis
         art_e_opt, anc_loc_e = ev_id_to_art[ev_id_e]
         if art_e_opt is None:
             continue
-        raw_sup_e = str(edge.get("support_status") or edge.get("status") or "qualifies").strip().lower()
-        stance_e = support_to_stance.get(raw_sup_e, "qualifies")
+        e_item = _ceg_edge_profile(edge, ev_id_e, idx_edge)
+        stance_e = e_item["stance"]
         stances_for_claim.setdefault(cid_e, set()).add(stance_e)
         loc_final_e = str(edge.get("locator") if edge.get("locator") is not None else anc_loc_e)
         incoming_ev_by_claim.setdefault(cid_e, {}).setdefault((art_e_opt, loc_final_e), stance_e)
-        has_emeta = "metadata" in edge and isinstance(edge.get("metadata"), Mapping)
-        emeta_raw = dict(edge["metadata"]) if has_emeta else {}
-        clean_emeta = profile_metadata(emeta_raw)
-        e_item: dict[str, Any] = {
-            "ord_idx": idx_edge,
-            "evidence_id": ev_id_e,
-            "stance": stance_e,
-            "raw_support_status": raw_sup_e,
-        }
-        if not has_emeta:
-            e_item["omit_metadata"] = True
-        else:
-            sys_ek = sorted(
-                k for k in ("artifact_provenance_tier", "bound_at_ingest", "edge_provenance_tier", "verification_scope")
-                if k in emeta_raw and emeta_raw[k] is not None
-            )
-            if sys_ek != ["artifact_provenance_tier", "bound_at_ingest", "edge_provenance_tier", "verification_scope"]:
-                e_item["present_sys_keys"] = sys_ek
-        if clean_emeta:
-            e_item["extra_metadata"] = clean_emeta
-        if isinstance(edge.get("receipt_ref"), Mapping):
-            e_item["receipt_ref"] = thaw(edge["receipt_ref"])
         incoming_edge_lists.setdefault((cid_e, art_e_opt, loc_final_e), []).append(e_item)
 
     incoming_rel_by_src: dict[str, set[tuple[str, str]]] = {}
@@ -1526,7 +1471,21 @@ def ceg_merge_errors(doc: Mapping[str, Any], snapshot: Mapping[str, Any]) -> lis
     return list(dict.fromkeys(errors))
 
 
-def add_decision_authority(db, conn, authority, undigested):
+def _independent_native_decisions(conn):
+    tables = ("_imported_decision_meta", "_decision_bases", "_decision_forks", "_decision_event_meta",
+              "_decision_correction_meta", "_imported_ledger_manifest", "_imported_ledger_uncertainties", "decision_corrections")
+    present = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    return (all(t in present and not conn.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone() for t in tables)
+            and not conn.execute("SELECT 1 FROM decisions WHERE artifact_id IS NOT NULL OR basis_decision_id IS NOT NULL "
+                                 "OR metadata_json != '{}' LIMIT 1").fetchone()
+            and not conn.execute("SELECT 1 FROM decision_events WHERE reason != 'genesis' OR verdict_override IS NOT NULL "
+                                 "OR superseded_by_id IS NOT NULL LIMIT 1").fetchone()
+            and conn.execute("SELECT count(*) = (SELECT count(*) FROM decisions) AND count(*) = "
+                             "(SELECT count(*) FROM decision_events) FROM (SELECT DISTINCT decision_id "
+                             "FROM decision_events JOIN decisions USING (decision_id))").fetchone()[0])
+
+
+def add_decision_authority(db, conn, authority, undigested, *, ceg_only=False):
     # Only a typed receipt_ref on a persisted anchor or support edge pins a
     # graph edition. A similarly shaped object in business metadata does not.
     editions: dict[str, set[str]] = {}
@@ -1560,6 +1519,10 @@ def add_decision_authority(db, conn, authority, undigested):
     ceg_export = db.export_ceg_dict() if (has_ceg_history or undigested) else None
     if has_ceg_history and ceg_export is not None:
         authority[_CEG_SNAPSHOT_KEY] = ("_ceg_snapshot", "", _ceg_snapshot(conn, ceg_export))
+    if ceg_only and has_history and not undigested and _independent_native_decisions(conn):
+        # Graphs never consume timeline fields; preserve the reserved key even for invalid input IDs.
+        authority[_TIMELINE_KEY] = ("_decision_timeline", "", {})
+        return
     ledger = db.export_decision_ledger_dict() if (has_side_history or undigested) else None
     if has_side_history and ledger is not None:
         authority[_TIMELINE_KEY] = ("_decision_timeline", "", _timeline_snapshot(conn, ledger))
@@ -1708,41 +1671,81 @@ def compute_art_manifest_shas(conn: Any, imp_art_by_id: Mapping[str, Mapping[str
     return art_shas
 
 
+def _anchor_fields(anc: Mapping[str, Any], *, has_artifact: bool) -> dict[str, Any]:
+    """Reconstruct optional fields without granting authority to portable metadata."""
+    meta = anc.get("metadata")
+    fields: dict[str, Any] = {}
+    if isinstance(meta, Mapping):
+        extra = sanitize_business_metadata(meta)
+        if extra:
+            fields["extra_metadata"] = extra
+        keys = ["artifact_id", "artifact_kind", "artifact_provenance_tier", "verification_scope"]
+        present = [k for k in keys if meta.get(k) is not None]
+        if has_artifact and present != keys:
+            fields["present_sys_keys"] = present
+        if is_strict_lower_hex64(meta.get("artifact_sha256")):
+            fields["emit_meta_asha"] = True
+        if is_strict_lower_hex64(meta.get("lineage_receipt_digest")):
+            fields["emit_meta_lrd"] = True
+    if "content_sha256" not in anc:
+        fields["omit_content_sha256"] = True
+    for key in ("source_work_id", "excerpt"):
+        if isinstance(anc.get(key), str):
+            fields[key] = anc[key]
+    if isinstance(anc.get("receipt_ref"), Mapping):
+        fields["receipt_ref"] = thaw(anc["receipt_ref"])
+    return fields
+
+
 def linked_anchor_profile(anc: Mapping[str, Any], ev_id: str) -> dict[str, Any]:
     """Build the shared portable profile, excluding document-local order."""
-    has_meta = "metadata" in anc and isinstance(anc.get("metadata"), Mapping)
-    ameta = anc["metadata"] if has_meta else {}
-    extra_ameta = sanitize_business_metadata(ameta)
-    rref_anc = thaw(anc["receipt_ref"]) if isinstance(anc.get("receipt_ref"), Mapping) else None
-    prof_dict: dict[str, Any] = {"anchor_id": ev_id}
-    if extra_ameta:
-        prof_dict["extra_metadata"] = extra_ameta
-    if not has_meta:
-        prof_dict["omit_metadata"] = True
-    else:
-        sys_ak = sorted(
-            k for k in ("artifact_id", "artifact_kind", "artifact_provenance_tier", "verification_scope")
-            if k in ameta and ameta[k] is not None
-        )
-        if sys_ak != ["artifact_id", "artifact_kind", "artifact_provenance_tier", "verification_scope"]:
-            prof_dict["present_sys_keys"] = sys_ak
+    profile = _anchor_fields(anc, has_artifact=True)
+    profile["anchor_id"] = ev_id
+    if not isinstance(anc.get("metadata"), Mapping):
+        profile["omit_metadata"] = True
     if "locator" not in anc:
-        prof_dict["omit_locator"] = True
-    if "content_sha256" not in anc:
-        prof_dict["omit_content_sha256"] = True
-    if is_strict_lower_hex64(ameta.get("artifact_sha256")):
-        prof_dict["emit_meta_asha"] = True
-    if is_strict_lower_hex64(ameta.get("lineage_receipt_digest")):
-        prof_dict["emit_meta_lrd"] = True
-    atype_in = anc.get("anchor_type")
-    if isinstance(atype_in, str) and atype_in and atype_in != "evidence_receipt":
-        prof_dict["anchor_type"] = atype_in
-    for opt_k in ("source_work_id", "excerpt"):
-        if opt_k in anc and isinstance(anc[opt_k], str):
-            prof_dict[opt_k] = anc[opt_k]
-    if isinstance(rref_anc, Mapping):
-        prof_dict["receipt_ref"] = dict(rref_anc)
-    return prof_dict
+        profile["omit_locator"] = True
+    kind = anc.get("anchor_type")
+    if isinstance(kind, str) and kind and kind != "evidence_receipt":
+        profile["anchor_type"] = kind
+    return profile
+
+
+def _unlinked_anchor_profile(anc: Mapping[str, Any], art_id: Optional[str]) -> dict[str, Any]:
+    profile = _anchor_fields(anc, has_artifact=art_id is not None)
+    profile["anchor_type"] = str(anc.get("anchor_type") or "direct_observation")
+    profile["has_metadata"] = isinstance(anc.get("metadata"), Mapping)
+    if isinstance(anc.get("locator"), str):
+        profile["locator"] = anc["locator"]
+    return profile
+
+
+def _ceg_edge_profile(edge: Mapping[str, Any], evidence_id: str, index: int) -> dict[str, Any]:
+    """Use the same edge representation for collision checks and storage."""
+    raw = str(edge.get("support_status") or edge.get("status") or "qualifies").strip().lower()
+    if raw in ("supported", "supports", "support", "verified_by"):
+        stance = "supports"
+    elif raw in ("contradicted", "contradicts", "refuted", "refutes"):
+        stance = "contradicts"
+    else:
+        stance = "qualifies"
+    item: dict[str, Any] = {
+        "ord_idx": index, "evidence_id": evidence_id, "stance": stance, "raw_support_status": raw,
+    }
+    meta = edge.get("metadata")
+    if isinstance(meta, Mapping):
+        keys = ["artifact_provenance_tier", "bound_at_ingest", "edge_provenance_tier", "verification_scope"]
+        present = [k for k in keys if meta.get(k) is not None]
+        if present != keys:
+            item["present_sys_keys"] = present
+        extra = profile_metadata(dict(meta))
+        if extra:
+            item["extra_metadata"] = extra
+    else:
+        item["omit_metadata"] = True
+    if isinstance(edge.get("receipt_ref"), Mapping):
+        item["receipt_ref"] = thaw(edge["receipt_ref"])
+    return item
 
 
 def anchor_profiles_by_id(p_obj: Any, art_id: str, loc: str) -> dict[str, dict[str, Any]]:
