@@ -245,6 +245,40 @@ def test_failed_savepoint_rollback_aborts_outer_even_when_caught(tmp_path):
         assert peer.execute('SELECT n FROM sample').fetchall() == []
 
 
+@pytest.mark.parametrize('pragma', ['busy_timeout', 'foreign_keys', 'recursive_triggers'])
+def test_ignored_pragma_read_fails_before_begin_and_allows_reuse(tmp_path, pragma):
+    path = tmp_path / 'ignored-read.db'
+    with ResearchStateDB(path, root=tmp_path) as db, closing(
+        sqlite3.connect(path, isolation_level=None, timeout=0)
+    ) as peer:
+        with db.transaction() as conn:
+            conn.execute('CREATE TABLE sample(n INTEGER)')
+        conn.execute('PRAGMA busy_timeout = 375')
+        events = []
+
+        def policy(code, key, value, *_):
+            if code == sqlite3.SQLITE_TRANSACTION and key == 'BEGIN':
+                events.append('begin')
+            if code == sqlite3.SQLITE_PRAGMA and key == pragma and value is None:
+                events.append(key)
+                return sqlite3.SQLITE_IGNORE
+            return sqlite3.SQLITE_OK
+
+        conn.set_authorizer(policy)
+        with pytest.raises(sqlite3.OperationalError, match=pragma):
+            with db.transaction():
+                pytest.fail('missing configuration must not admit a transaction')
+        assert events == [pragma]
+        assert not conn.in_transaction and db._tx_depth() == 0
+        peer.execute('INSERT INTO sample VALUES(1)')
+        conn.set_authorizer(None)
+        assert conn.execute('PRAGMA busy_timeout').fetchone()[0] == 375
+        with db.transaction() as tx:
+            assert tx is conn
+            tx.execute('INSERT INTO sample VALUES(2)')
+        assert peer.execute('SELECT n FROM sample ORDER BY n').fetchall() == [(1,), (2,)]
+
+
 def test_external_transaction_is_not_rolled_back(tmp_path):
     with ResearchStateDB(tmp_path / 'external.db', root=tmp_path) as db:
         conn = db._get_conn()

@@ -436,6 +436,13 @@ def tex_escape(text: Any) -> str:
     return str(text or "").translate(_LATEX_ESCAPES)
 
 
+def _required_pragma(conn: sqlite3.Connection, query: str) -> int:
+    row = conn.execute(query).fetchone()
+    if row is None:  # SQLITE_IGNORE can suppress the result without raising.
+        raise sqlite3.OperationalError(f"SQLite returned no value for {query}")
+    return int(row[0])
+
+
 def configure_sqlite_connection(conn: sqlite3.Connection, *, readonly: bool = False) -> None:
     """Apply and verify mandatory per-connection SQLite safety pragmas."""
 
@@ -446,8 +453,8 @@ def configure_sqlite_connection(conn: sqlite3.Connection, *, readonly: bool = Fa
         setattr(conn, "_pending_timeout", None)
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA recursive_triggers = ON")
-    fk_on = int(conn.execute("PRAGMA foreign_keys").fetchone()[0])
-    rt_on = int(conn.execute("PRAGMA recursive_triggers").fetchone()[0])
+    fk_on = _required_pragma(conn, "PRAGMA foreign_keys")
+    rt_on = _required_pragma(conn, "PRAGMA recursive_triggers")
     if fk_on != 1 or rt_on != 1:
         raise RuntimeError("SQLite failed to enable foreign_keys or recursive_triggers")
     if readonly:
@@ -490,7 +497,7 @@ def _set_busy_timeout(conn, ms: int) -> None:
 
 def begin_immediate(conn: sqlite3.Connection) -> None:
     """Bound admission by elapsed time and caller policy, never replay the body."""
-    saved = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+    saved = _required_pragma(conn, "PRAGMA busy_timeout")
     if not saved:
         conn.execute("BEGIN IMMEDIATE")
         return
