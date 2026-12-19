@@ -1,4 +1,4 @@
-# 数值复算接口（3.3 候选）
+# 数值复算接口（`v3.3.0`）
 
 `academic_research_kernel.mcp_server.replay_quantitative(name, inputs)` 是宿主直接调用的 Python 函数。调用方无需启动 MCP 服务。函数按现有工具的输入模式校验完整请求，按需载入原数值实现，返回一份新的计算结果。它不打开账本，不签发执行 ID，也不更改原有 MCP 工具。
 

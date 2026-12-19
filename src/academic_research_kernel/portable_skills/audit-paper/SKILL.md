@@ -1,14 +1,14 @@
 ---
 name: audit-paper
 description: "Audit paper statistics, tables, claims, and ledgers."
-version: 3.2.0
+version: 3.3.0
 author: Junfu Shi (SJF, xngg1021)
 license: LicenseRef-Source-Lineage-1.0
 platforms: [linux, macos, windows]
 tags: [research, paper-audit, statistics, reproducibility, provenance, ceg]
 metadata:
   author: "Junfu Shi (SJF, xngg1021)"
-  version: "3.2.0"
+  version: "3.3.0"
   platforms: "linux, macos, windows"
   tags: "research, paper-audit, statistics, reproducibility, provenance, ceg"
   related_skills: "verify-citations, audit-peer-review, cross-review, check-submission"
@@ -16,7 +16,7 @@ metadata:
 
 # Audit Paper (`audit-paper`)
 
-Check reported statistics, tables, source locators, and reproducibility checklists inside an external or paired paper via `academic-research-kernel` (`3.2.0`), outputting concrete item-level checks and SQLite evidence bindings rather than a blanket verdict on whole-paper truth. Consolidates `paper-research`, `quantitative-paper-audit`, `research-reproducibility`, `research-object-identity`, `claim-evidence-graph`, and `decision-ledger`.
+Check reported statistics, tables, source locators, and reproducibility checklists inside an external or paired paper via `academic-research-kernel` (`3.3.0`), emitting item-level checks and SQLite evidence bindings. Consolidates `paper-research`, `quantitative-paper-audit`, `research-reproducibility`, `research-object-identity`, `claim-evidence-graph`, and `decision-ledger`.
 
 ## When to Use
 
@@ -56,7 +56,7 @@ academic-research-kernel ledger --db ./state.sqlite3 --action transition-decisio
 
 ## MCP Tools
 
-- Statistical & table forensics: `academic_recompute_statistics`, `academic_check_percentage`, `academic_table_forensics`
+- Statistical & table forensics: `academic_recompute_statistics`, `academic_check_percentage`, `academic_table_forensics` (also callable in-process without SQLite or `execution_id` side effects via `academic_research_kernel.mcp_server.replay_quantitative(name, inputs)`)
 - Artifact & provenance kernel: `research_state_ingest`, `research_artifact_ingest`, `research_artifact_validate`, `research_receipt_verify`, `research_object_resolve`, `research_lineage_trace`
 - Claim-Evidence Graph (`CEG`): `claim_evidence_add`, `claim_evidence_validate`, `claim_evidence_trace`
 - Decision & negative-result ledger: `decision_record`, `decision_transition`, `decision_ledger_validate`, `decision_trace`

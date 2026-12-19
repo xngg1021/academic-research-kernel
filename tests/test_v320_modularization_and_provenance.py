@@ -1668,8 +1668,9 @@ def test_hygiene_git_index_fail_closed_single_pass_archive_and_stream_interrupt_
             raise zipfile.BadZipFile(f"corrupt second read on {nm}")
         return orig_zread(self, member, *a, **kw)
 
+    from academic_research_kernel import __version__ as _ark_ver
     with patch.object(zipfile.ZipFile, "read", _fail_on_second_zip_read):
-        res_whl = rg.inspect_artifact(whl_path, "3.2.0", source_root=REPO_ROOT)
+        res_whl = rg.inspect_artifact(whl_path, _ark_ver, source_root=REPO_ROOT)
         assert res_whl["file_count"] >= 80
     assert max(z_counts.values()) == 1
 
@@ -1686,7 +1687,7 @@ def test_hygiene_git_index_fail_closed_single_pass_archive_and_stream_interrupt_
         return orig_textract(self, member, *a, **kw)
 
     with patch.object(tarfile.TarFile, "extractfile", _fail_on_second_tar_read):
-        res_sdist = rg.inspect_artifact(sdist_path, "3.2.0", source_root=REPO_ROOT)
+        res_sdist = rg.inspect_artifact(sdist_path, _ark_ver, source_root=REPO_ROOT)
         assert res_sdist["file_count"] >= 120
     assert max(t_counts.values()) == 1
 
@@ -2225,12 +2226,13 @@ def test_release_gate_immutable_single_read_and_redacted_io_boundary(tmp_path) -
                 post_scan_reads.append(self)
             return real_read_bytes(self)
 
+        from academic_research_kernel import __version__ as _ark_ver
         try:
             with (
                 patch.object(rg, "_read_and_scan_archive", _mutating_after_scan),
                 patch.object(Path, "read_bytes", _track_read_bytes),
             ):
-                res = rg.inspect_artifact(pkg_p, "3.2.0", source_root=None)
+                res = rg.inspect_artifact(pkg_p, _ark_ver, source_root=None)
             assert post_scan_reads == [], f"Post-scan path reread occurred for {pkg_p.name}"
             assert res["sha256"] == orig_sha
             assert res["size_bytes"] == len(orig_bytes)
@@ -2248,7 +2250,7 @@ def test_release_gate_immutable_single_read_and_redacted_io_boundary(tmp_path) -
 
             with patch.object(Path, "read_bytes", _fault_read_bytes):
                 with pytest.raises(ValueError) as exc_info:
-                    rg.inspect_artifact(pkg_p, "3.2.0", source_root=None)
+                    rg.inspect_artifact(pkg_p, _ark_ver, source_root=None)
                 assert marker not in str(exc_info.value)
                 assert exc_info.value.__cause__ is None
                 assert exc_info.value.__context__ is None

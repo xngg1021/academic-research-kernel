@@ -1,14 +1,14 @@
 ---
 name: audit-peer-review
 description: "Audit OpenReview scores, reviews, and companion repos."
-version: 3.2.0
+version: 3.3.0
 author: Junfu Shi (SJF, xngg1021)
 license: LicenseRef-Source-Lineage-1.0
 platforms: [linux, macos, windows]
 tags: [research, openreview, peer-review, iclr, neurips, icml, repo-forensics]
 metadata:
   author: "Junfu Shi (SJF, xngg1021)"
-  version: "3.2.0"
+  version: "3.3.0"
   platforms: "linux, macos, windows"
   tags: "research, openreview, peer-review, iclr, neurips, icml, repo-forensics"
   related_skills: "audit-paper, verify-citations, cross-review"
@@ -16,7 +16,7 @@ metadata:
 
 # Audit Peer Review (`audit-peer-review`)
 
-Analyze published OpenReview score/word-count/unanimity distributions, inspect single-forum official reviews vs. meta-reviews, and inventory companion code repositories via `academic-research-kernel` (`3.2.0`); outputs descriptive snapshot statistics and screening cues rather than adjudicating review fairness or AI authorship.
+Analyze published OpenReview score/word-count/unanimity distributions, inspect single-forum official reviews vs. meta-reviews, and inventory companion code repositories via `academic-research-kernel` (`3.3.0`), emitting cohort summary statistics, forum review breakdowns, and repository inventories.
 
 ## When to Use
 

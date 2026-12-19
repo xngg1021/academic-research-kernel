@@ -1,7 +1,7 @@
 name: Skill correctness QA
 on:
   push:
-    branches: [main, exp/occam-stdlib, feat/v3.3.0]
+    branches: [main, exp/occam-stdlib]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled]
   workflow_dispatch:

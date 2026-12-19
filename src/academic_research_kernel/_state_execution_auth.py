@@ -59,50 +59,29 @@ def _get_kernel_exec_secret(*, require_persistent: bool = False) -> bytes:
 
 
 def compute_kernel_execution_id(
-    tool_name: str,
-    kernel_version: str,
-    verification_scope: str,
-    consistent: Optional[bool],
-    executed_at: str,
-    inputs_sha256: str,
-    outputs_sha256: str,
+    tool_name: str, kernel_version: str, verification_scope: str, consistent: Optional[bool],
+    executed_at: str, inputs_sha256: str, outputs_sha256: str,
 ) -> str:
     return f"kexec-{sha256_hex(canonical_json([tool_name, kernel_version, verification_scope, consistent, executed_at, inputs_sha256, outputs_sha256]))[:24]}"
 
 
-def _compute_kernel_exec_hmac(
-    store_scope: str,
-    execution_id: str,
-    tool_name: str,
-    kernel_version: str,
-    verification_scope: str,
-    consistent: Optional[bool],
-    executed_at: str,
-    inputs_sha256: str,
-    outputs_sha256: str,
-) -> str:
-    msg = canonical_json(
-        [store_scope, execution_id, tool_name, kernel_version, verification_scope, consistent, executed_at, inputs_sha256, outputs_sha256]
-    ).encode("utf-8")
+def _hmac_tuple(store_scope: str, fields: list[Any]) -> str:
     secret = _get_kernel_exec_secret(require_persistent=not store_scope.startswith("memory:"))
-    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+    return hmac.new(secret, canonical_json([store_scope, *fields]).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _compute_kernel_exec_hmac(
+    store_scope: str, execution_id: str, tool_name: str, kernel_version: str, verification_scope: str,
+    consistent: Optional[bool], executed_at: str, inputs_sha256: str, outputs_sha256: str,
+) -> str:
+    return _hmac_tuple(store_scope, [execution_id, tool_name, kernel_version, verification_scope, consistent, executed_at, inputs_sha256, outputs_sha256])
 
 
 def _compute_binding_hmac(
-    store_scope: str,
-    artifact_id: str,
-    artifact_kind: str,
-    payload_sha256: str,
-    execution_id: str,
-    verification_scope: str,
-    provenance_tier: str,
-    ingest_bound_claim_id: Optional[str],
+    store_scope: str, artifact_id: str, artifact_kind: str, payload_sha256: str, execution_id: str,
+    verification_scope: str, provenance_tier: str, ingest_bound_claim_id: Optional[str],
 ) -> str:
-    msg = canonical_json(
-        [store_scope, artifact_id, artifact_kind, payload_sha256, execution_id, verification_scope, provenance_tier, ingest_bound_claim_id]
-    ).encode("utf-8")
-    secret = _get_kernel_exec_secret(require_persistent=not store_scope.startswith("memory:"))
-    return hmac.new(secret, msg, hashlib.sha256).hexdigest()
+    return _hmac_tuple(store_scope, [artifact_id, artifact_kind, payload_sha256, execution_id, verification_scope, provenance_tier, ingest_bound_claim_id])
 
 
 def _verify_execution_row_dict(row: Mapping[str, Any], *, store_scope: str) -> dict[str, Any]:

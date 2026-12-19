@@ -47,14 +47,8 @@ def _legacy_retraction_spec(doi: str, entry: Any) -> _LegacyWatchSpec:
 
 def canonical_evidence_claim_digest(claim_item: Mapping[str, Any]) -> str:
     """Compute canonical SHA-256 digest of a claim item inside an AcademicEvidenceReceipt."""
-    payload = {
-        "claim": claim_item.get("claim", ""),
-        "evidence_type": claim_item.get("evidence_type", ""),
-        "locator": claim_item.get("locator", ""),
-        "source": claim_item.get("source", ""),
-        "support_status": claim_item.get("support_status", ""),
-    }
-    return sha256_hex(canonical_json(payload))
+    keys = ("claim", "evidence_type", "locator", "source", "support_status")
+    return sha256_hex(canonical_json({k: claim_item.get(k, "") for k in keys}))
 
 
 _HEX64_LOWER_RE = re.compile(r"^[0-9a-f]{64}\Z")
@@ -1687,26 +1681,16 @@ def validate_ceg_semantics(
             if "normalized_text" in cobj and cobj.get("normalized_text") != exp_nt:
                 semantic_errors.append(f"claim {cid!r} normalized_text disagrees with text")
             exp_cd_v3 = sha256_hex(exp_nt)
-            exp_cd_v2 = sha256_hex(
-                canonical_json(
-                    {
-                        "claim_type": cobj.get("claim_type", "empirical_finding"),
-                        "locator": cobj.get("locator") or "",
-                        "target_work_id": cobj.get("target_work_id") or "",
-                        "text": exp_nt,
-                    }
-                )
-            )
+            exp_cd_v2 = sha256_hex(canonical_json({
+                "claim_type": cobj.get("claim_type", "empirical_finding"),
+                "locator": cobj.get("locator") or "", "target_work_id": cobj.get("target_work_id") or "", "text": exp_nt,
+            }))
             if "claim_digest" in cobj and cobj.get("claim_digest") not in (exp_cd_v3, exp_cd_v2):
                 semantic_errors.append(f"claim {cid!r} claim_digest mismatch (expected {exp_cd_v3})")
         if "graph_digest" in ceg_root:
             body_for_digest = {
                 "protocol": "claim-evidence-graph-1.0",
-                "claims": ceg_root.get("claims"),
-                "evidence_anchors": ceg_root.get("evidence_anchors"),
-                "support_edges": ceg_root.get("support_edges"),
-                "claim_relations": ceg_root.get("claim_relations"),
-                "uncertainties": ceg_root.get("uncertainties"),
+                **{k: ceg_root.get(k) for k in ("claims", "evidence_anchors", "support_edges", "claim_relations", "uncertainties")},
             }
             exp_gd_v3 = sha256_hex(canonical_json(body_for_digest))
             exp_gd_v2 = sha256_hex(canonical_json(dict(body_for_digest, graph_id=ceg_root.get("graph_id"))))
@@ -1755,20 +1739,9 @@ def validate_ceg_semantics(
         unres_cnt = unresolved_by_claim.get(cid, 0)
         if has_graph_errors:
             anchor_status = "invalid_graph"
-        elif (
-            neg_cnt > 0
-            or cid in contra_claim_ids
-            or cid in uncert_conflict_ids
-            or c_status in ("conflicted", "contested", "contradicted", "refuted")
-        ):
+        elif neg_cnt > 0 or cid in contra_claim_ids or cid in uncert_conflict_ids or c_status in ("conflicted", "contested", "contradicted", "refuted"):
             anchor_status = "conflicted"
-        elif (
-            pos_cnt > 0
-            and norm_txt
-            and unres_cnt == 0
-            and cid not in uncert_unverifiable_ids
-            and c_status not in ("unverifiable", "unresolved", "out_of_scope")
-        ):
+        elif pos_cnt > 0 and norm_txt and unres_cnt == 0 and cid not in uncert_unverifiable_ids and c_status not in ("unverifiable", "unresolved", "out_of_scope"):
             anchor_status = "eligible"
         else:
             anchor_status = "unsupported"
