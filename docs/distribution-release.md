@@ -1,17 +1,17 @@
-# Distribution, Packaging & Release Gate (`v3.2.0`)
+# Distribution, Packaging & Release Gate (`v3.3.0`)
 
 [Home (`README.md`)](../README.md) · [简体中文](distribution-release.zh-CN.md) · [Interactive Portal (`index.html`)](index.html) · [Quick Start](getting-started.md) · [Kernel Architecture](kernel-architecture.md) · [Empirical Case Studies](case-studies.md)
 
 ## Package & Extra Layout
 
-`academic-research-kernel` (`3.2.0`) ships as a single pure-Python wheel and reproducible source distribution (`sdist`) supporting Python `3.10`–`3.14`:
+`academic-research-kernel` (`3.3.0`) ships as a single pure-Python wheel and reproducible source distribution (`sdist`) supporting Python `3.10`–`3.15` (`requires-python = ">=3.10,<3.16"`):
 
 ```bash
-# Core CLI + zero-arg stdio MCP server + statistical & meta-analysis engines
-uv tool install "academic-research-kernel==3.2.0"
+# Latest published PyPI release (currently 3.2.0; installs 3.3.0 once tagged and published)
+uv tool install "academic-research-kernel"
 
 # Recommended: include deterministic digital PDF parsing (pypdf==7.0.0, fonttools==4.65.0)
-uv tool install "academic-research-kernel[research]==3.2.0"
+uv tool install "academic-research-kernel[research]"
 academic-research-kernel doctor
 ```
 
@@ -20,8 +20,9 @@ academic-research-kernel doctor
 | Base install | `jsonschema>=4.23,<5`, `numpy>=1.26,<3`, `scipy>=1.11,<2`, `statsmodels>=0.14,<0.16`. Statistical and schema dependencies load on demand; core SQLite operations, CLI dispatch, and the MCP handshake use the standard library. |
 | `[research]` | `pypdf==7.0.0` and `fonttools==4.65.0` for isolated subprocess PDF text, `/Info`, and XMP stream extraction. |
 | `[qa]` | `pytest>=8,<10`, `build>=1.2,<2`, `twine>=6,<7`, `pyyaml>=6,<7`, and `tomli>=2,<3; python_version < '3.11'` for test suites, strict wheel/sdist metadata checks, and skill frontmatter validation. |
+| Python `3.15` lock constraints | `[tool.uv] constraint-dependencies` applies `pandas>=3.0.6` and `pyyaml>=6.0.5` only when `python_version >= '3.15'` (for prebuilt `cp315` wheel availability across platforms, including `windows-11-arm`), leaving `3.10`–`3.14` resolution unchanged. |
 
-> **Runtime wheel vs. source distribution**: The wheel ships `academic_research_kernel/`, including 26 JSON Schema resources and seven portable skills, plus distribution metadata. The `sdist` includes `src/academic_research_kernel/`, the top-level `schemas/` and `skills/` mirrors, `examples/`, `tests/`, both READMEs, bilingual pages under `docs/`, architecture diagrams (`docs/assets/architecture*.svg`), and license and provenance files. It also includes benchmark runners in `tools/benchmarks/` and benchmark receipts in `docs/benchmarks/`; neither directory is in the runtime wheel.
+> **Runtime wheel vs. source distribution**: The wheel ships `academic_research_kernel/`, including 26 JSON Schema resources and seven portable skills, plus distribution metadata. The `sdist` includes `src/academic_research_kernel/`, the top-level `schemas/` and `skills/` mirrors, `examples/`, `tests/`, both READMEs, bilingual pages under `docs/`, architecture diagrams (`docs/assets/architecture*.svg`), the three regression-tested host/dependency scripts (`docs/maintenance/ark-3.3.0/{dependencies,meta_host,session_host}.py`), and license and provenance files. It also includes benchmark runners in `tools/benchmarks/` and benchmark receipts in `docs/benchmarks/`; neither directory is in the runtime wheel.
 >
 > The unpacked `sdist` supports package tests, schema-mirror and README asset/link checks, benchmark checks whose inputs ship in the archive, and `--package-acceptance` against a built wheel and a wheel rebuilt from the `sdist`. The `sdist` does not include `.github/workflows/`, so assertions that depend on those workflow files are not exercised there.
 
@@ -52,9 +53,9 @@ Manually dispatch `.github/workflows/publish-pypi.yml` from `main` with the exac
 
 ---
 
-## Migrating portable JSON from v3.1.0 to v3.2.0
+## Migrating portable JSON from v3.1.0 to v3.2.0+
 
-A valid single v3.1.0 claim–evidence graph (CEG) or Research Decision Log normally round-trips through an empty v3.2.0 database without changing its digest. One legacy writer defect requires explicit migration: when a decision cited a `negative_result`, v3.1.0 wrote `basis_kind="decision"` even though the target had `entry_kind="negative_result"`. Raw JSON validation and import reject this mismatch.
+A valid single v3.1.0 claim–evidence graph (CEG) or Research Decision Log normally round-trips through an empty v3.2.0+ database without changing its digest. One legacy writer defect requires explicit migration: when a decision cited a `negative_result`, v3.1.0 wrote `basis_kind="decision"` even though the target had `entry_kind="negative_result"`. Raw JSON validation and import reject this mismatch.
 
 If the original SQLite database is available, open it read-only with v3.2.0 and re-export the Research Decision Log. If only the JSON survives, retain the original and call `academic_research_kernel.interop.normalize_historical_export(original)`. For this defect the function returns a separate `document` with the corrected basis kind, a recomputed `ledger_digest`, and its corresponding `ledger_id`. Import that document and retain the envelope: `source_ledger_digest` (`previous_digest`) identifies the unchanged source; `ledger_digest` (`normalized_digest`) identifies the repaired copy.
 

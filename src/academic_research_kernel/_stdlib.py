@@ -10,7 +10,7 @@ Provides one audited implementation of:
 from __future__ import annotations
 
 import collections.abc
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import errno
 import hashlib
 import json
@@ -345,22 +345,17 @@ def safe_path(path: str | Path, root: Optional[str | Path] = None, *, must_exist
     if not raw_str.strip() or "\x00" in raw_str:
         raise ValueError("Invalid empty or NUL-containing path")
     p = Path(raw_str).expanduser()
+    root_resolved = None
     if root is not None:
         raw_root = Path(root).expanduser()
         abs_root = raw_root if raw_root.is_absolute() else (Path.cwd() / raw_root)
         _walk_lexical_no_reparse(abs_root)
         root_resolved = abs_root.resolve(strict=False)
-        probe = p if p.is_absolute() else (root_resolved / p)
-        _walk_lexical_no_reparse(probe)
-        resolved = probe.resolve(strict=False)
-        if not resolved.is_relative_to(root_resolved):
-            raise ValueError(f"Path escapes workspace root ({root_resolved}): {resolved}")
-        if must_exist and not resolved.exists():
-            raise FileNotFoundError(f"Path does not exist: {resolved}")
-        return resolved
-    probe = p if p.is_absolute() else (Path.cwd() / p)
+    probe = p if p.is_absolute() else (root_resolved or Path.cwd()) / p
     _walk_lexical_no_reparse(probe)
     resolved = probe.resolve(strict=False)
+    if root_resolved is not None and not resolved.is_relative_to(root_resolved):
+        raise ValueError(f"Path escapes workspace root ({root_resolved}): {resolved}")
     if must_exist and not resolved.exists():
         raise FileNotFoundError(f"Path does not exist: {resolved}")
     return resolved
@@ -441,19 +436,29 @@ def tex_escape(text: Any) -> str:
     return str(text or "").translate(_LATEX_ESCAPES)
 
 
+def _required_pragma(conn: sqlite3.Connection, query: str) -> int:
+    row = conn.execute(query).fetchone()
+    if row is None:  # SQLITE_IGNORE can suppress the result without raising.
+        raise sqlite3.OperationalError(f"SQLite returned no value for {query}")
+    return int(row[0])
+
+
 def configure_sqlite_connection(conn: sqlite3.Connection, *, readonly: bool = False) -> None:
     """Apply and verify mandatory per-connection SQLite safety pragmas."""
-    import sqlite3
 
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA busy_timeout = 10000")
+    pending = getattr(conn, "_pending_timeout", None)
+    if pending is not None:
+        _set_busy_timeout(conn, pending)
+        setattr(conn, "_pending_timeout", None)
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA recursive_triggers = ON")
-    fk_on = int(conn.execute("PRAGMA foreign_keys").fetchone()[0])
-    rt_on = int(conn.execute("PRAGMA recursive_triggers").fetchone()[0])
+    fk_on = _required_pragma(conn, "PRAGMA foreign_keys")
+    rt_on = _required_pragma(conn, "PRAGMA recursive_triggers")
     if fk_on != 1 or rt_on != 1:
         raise RuntimeError("SQLite failed to enable foreign_keys or recursive_triggers")
     if readonly:
+        conn.execute("PRAGMA busy_timeout = 10000")
         conn.execute("PRAGMA query_only = ON")
 
 
@@ -484,10 +489,55 @@ def verify_or_claim_sqlite_identity(conn: sqlite3.Connection, *, readonly: bool 
         )
 
 
+def _set_busy_timeout(conn, ms: int) -> None:
+    row = conn.execute(f"PRAGMA busy_timeout = {ms:d}").fetchone()
+    if not row or row[0] != ms:
+        raise sqlite3.OperationalError("SQLite refused busy_timeout")
+
+
+def begin_immediate(conn: sqlite3.Connection) -> None:
+    """Bound admission by elapsed time and caller policy, never replay the body."""
+    saved = _required_pragma(conn, "PRAGMA busy_timeout")
+    if not saved:
+        conn.execute("BEGIN IMMEDIATE")
+        return
+    deadline = time.monotonic() + min(saved, 10_000) / 1000
+    _set_busy_timeout(conn, saved)  # Reject a forbidden restore before changing state.
+    failure = last_busy = None
+    try:
+        for attempt in range(40):
+            remaining = (deadline - time.monotonic()) * 1000
+            if remaining <= 0:
+                raise last_busy or sqlite3.OperationalError("database is locked: write deadline expired")
+            _set_busy_timeout(conn, min(250, int(remaining)))
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                break
+            except sqlite3.OperationalError as exc:
+                name = getattr(exc, "sqlite_errorname", None)
+                busy = name == "SQLITE_BUSY" if name else str(exc) == "database is locked"
+                if not busy or attempt == 39 or time.monotonic() >= deadline:
+                    raise
+                last_busy = exc
+    except BaseException as exc:
+        failure = exc
+        raise
+    finally:
+        try:
+            _set_busy_timeout(conn, saved)
+        except sqlite3.Error as restore:
+            if hasattr(conn, "_pending_timeout"):
+                setattr(conn, "_pending_timeout", saved)
+            if failure is not None:
+                raise failure from restore
+            raise
+    if time.monotonic() >= deadline:
+        raise sqlite3.OperationalError("database is locked: write deadline expired")
+
+
 def run_with_sqlite_retry(fn, *, max_attempts: int = 16):
     """Bounded exponential backoff + jitter for cold cross-process WAL/schema initialization races."""
     import random
-    import sqlite3
 
     for attempt in range(max_attempts):
         try:
@@ -508,51 +558,34 @@ def open_sqlite(
     root: Optional[str | Path] = None,
 ) -> Iterator[sqlite3.Connection]:
     """Open a configured SQLite connection with reparse checks, application_id guard, and WAL retry."""
-    import sqlite3
-
-    if str(db_path) == ":memory:":
+    memory = str(db_path) == ":memory:"
+    if memory:
         if readonly:
             raise ValueError("Cannot open transient ':memory:' database in read-only mode")
-        conn = sqlite3.connect(":memory:", timeout=10.0, isolation_level=None)
-        try:
-            configure_sqlite_connection(conn, readonly=False)
-            yield conn
-        finally:
-            conn.close()
-        return
-
-    target = safe_path(db_path, root=root)
-    if readonly:
-        if not target.is_file():
-            raise FileNotFoundError(f"Research state database not found: {target}")
-        uri = target.as_uri() + "?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=10.0, isolation_level=None)
-        try:
-            configure_sqlite_connection(conn, readonly=True)
+        target = ":memory:"
+    else:
+        path = safe_path(db_path, root=root)
+        if readonly:
+            if not path.is_file():
+                raise FileNotFoundError(f"Research state database not found: {path}")
+            target = path.as_uri() + "?mode=ro"
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            target = str(safe_path(path, root=root))
+    with closing(sqlite3.connect(target, uri=readonly, timeout=10.0, isolation_level=None)) as conn:
+        configure_sqlite_connection(conn, readonly=readonly)
+        if readonly:
             verify_or_claim_sqlite_identity(conn, readonly=True)
-            yield conn
-        finally:
-            conn.close()
-        return
+        elif not memory:
+            def _init_wal() -> None:
+                with _SQLITE_INIT_LOCK:
+                    verify_or_claim_sqlite_identity(conn, readonly=False)
+                    if str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() != "wal":
+                        conn.execute("PRAGMA journal_mode = WAL")
+                    conn.execute("PRAGMA synchronous = NORMAL")
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target = safe_path(target, root=root)
-    conn = sqlite3.connect(str(target), timeout=10.0, isolation_level=None)
-    try:
-        configure_sqlite_connection(conn, readonly=False)
-
-        def _init_wal() -> None:
-            with _SQLITE_INIT_LOCK:
-                verify_or_claim_sqlite_identity(conn, readonly=False)
-                cur_mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
-                if cur_mode != "wal":
-                    conn.execute("PRAGMA journal_mode = WAL")
-                conn.execute("PRAGMA synchronous = NORMAL")
-
-        run_with_sqlite_retry(_init_wal)
+            run_with_sqlite_retry(_init_wal)
         yield conn
-    finally:
-        conn.close()
 
 
 def read_packaged_schema(schema_name: str) -> dict[str, Any]:

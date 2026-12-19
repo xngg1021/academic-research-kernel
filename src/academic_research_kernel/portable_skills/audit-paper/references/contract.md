@@ -1,4 +1,4 @@
-# Paper Audit & Research Workflow Output Contract (`v3.2.0`)
+# Paper Audit & Research Workflow Output Contract (`v3.3.0`)
 
 Preparation and single-paper analysis use `--project <dir>`. Comparison reads two completed project directories and writes to its own `--output <dir>`:
 

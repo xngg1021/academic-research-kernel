@@ -1,14 +1,14 @@
 ---
 name: meta-analysis
 description: "Pool effect sizes, run subgroup WLS, and map literature."
-version: 3.2.0
+version: 3.3.0
 author: Junfu Shi (SJF, xngg1021)
 license: LicenseRef-Source-Lineage-1.0
 platforms: [linux, macos, windows]
 tags: [research, meta-analysis, prisma, bibliography, literature-review]
 metadata:
   author: "Junfu Shi (SJF, xngg1021)"
-  version: "3.2.0"
+  version: "3.3.0"
   platforms: "linux, macos, windows"
   tags: "research, meta-analysis, prisma, bibliography, literature-review"
   related_skills: "audit-paper, verify-citations, cross-review"
@@ -16,7 +16,7 @@ metadata:
 
 # Meta-Analysis & Literature Synthesis (`meta-analysis`)
 
-Deterministic effect-size pooling, subgroup $Q_{\text{between}}$ decomposition, weighted least squares (`WLS`) meta-regression, publication-bias diagnostics, citation graph analysis, and literature synthesis workflows via `academic-research-kernel` (`3.2.0`). Consolidates `systematic-review-meta-analysis` and `literature-analysis`.
+Deterministic effect-size pooling, subgroup $Q_{\text{between}}$ decomposition, weighted least squares (`WLS`) meta-regression, publication-bias diagnostics, citation graph analysis, and literature synthesis workflows via `academic-research-kernel` (`3.3.0`). Consolidates `systematic-review-meta-analysis` and `literature-analysis`.
 
 ## When to Use
 
@@ -44,7 +44,7 @@ academic-research-kernel bibliography --action citation-graph --input ./works.js
 
 ## MCP Tools
 
-- `academic_meta_analyze`
+- `academic_meta_analyze` (also callable statelessly in-process via `academic_research_kernel.mcp_server.replay_quantitative("academic_meta_analyze", inputs)`)
 - `academic_recompute_statistics`
 
 ## Supporting References

@@ -68,20 +68,13 @@ def _register_kernel_execution(
 ) -> dict[str, Any]:
     clean_inputs = {k: thaw(v) for k, v in args.items() if k != "db_path"}
     clean_outputs = thaw(result)
-    in_sha = sha256_hex(canonical_json(clean_inputs))
-    out_sha = sha256_hex(canonical_json(clean_outputs))
+    in_sha, out_sha = sha256_hex(canonical_json(clean_inputs)), sha256_hex(canonical_json(clean_outputs))
     exec_at = executed_at or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
     exec_id = compute_kernel_execution_id(tool_name, __version__, verification_scope, consistent, exec_at, in_sha, out_sha)
-    raw_db = args.get("db_path")
-    rec_args = (exec_id, tool_name, __version__, verification_scope, consistent, exec_at, clean_inputs, clean_outputs)
-    if raw_db is not None and str(raw_db).strip() not in ("", ":memory:"):
-        _with_db(args, lambda db: db.record_kernel_execution(*rec_args))
-    else:
-        get_session_db().record_kernel_execution(*rec_args)
-    out = dict(result)
-    out["execution_id"] = exec_id
-    out["verification_scope"] = verification_scope
-    return out
+    _with_db(args, lambda db: db.record_kernel_execution(
+        exec_id, tool_name, __version__, verification_scope, consistent, exec_at, clean_inputs, clean_outputs
+    ))
+    return {**result, "execution_id": exec_id, "verification_scope": verification_scope}
 
 
 def _lookup_kernel_execution(args: Mapping[str, Any], execution_id: str) -> dict[str, Any]:
@@ -119,21 +112,14 @@ def _with_db(args: Mapping[str, Any], fn: Callable[[ResearchStateDB], Any], *, r
         return thaw(fn(db))
 
 
-def _optional_auth_artifacts(
-    args: Mapping[str, Any],
-    *,
-    allow_missing_file: bool = False,
-) -> Optional[dict[str, tuple[str, str, Any]]]:
+def _optional_auth_artifacts(args: Mapping[str, Any], *, allow_missing_file: bool = False) -> Optional[dict[str, tuple[str, str, Any]]]:
     raw_db = args.get("db_path")
     if raw_db is None or str(raw_db).strip() == "":
         return None
     if str(raw_db).strip() == ":memory:":
         return get_session_db().extract_authoritative_artifacts()
-    if allow_missing_file:
-        root = authorized_workspace_root()
-        resolved = safe_path(str(raw_db), root=root)
-        if not resolved.is_file():
-            return None
+    if allow_missing_file and not safe_path(str(raw_db), root=authorized_workspace_root()).is_file():
+        return None
     return _with_db(args, lambda db: db.extract_authoritative_artifacts(), readonly=True)
 
 
@@ -152,7 +138,7 @@ from ._mcp_catalog import (
     _call_with_deadline, _cancel_stream_chain, _check_finite, _drain_prebuffered_chain, _invoke_deadline,
     _posix_ready_read, _probe_underlying_fd, _reap_deadline_worker, _validate_tool_arguments, _win_cancel_fd_io, _win_poll_pipe_fd, _windows_socket_reader,
 )
-from ._mcp_quant_handlers import _canonical_payload_from_execution, _resolve_executed_artifact_payload
+from ._mcp_quant_handlers import _canonical_payload_from_execution, _replay_quantitative, _resolve_executed_artifact_payload
 from ._mcp_handlers import (
     _ALLOWED_BINDING_KEYS, _ALLOWED_INLINE_STATE_KEYS, _UNSUPPORTED_BINDING_HINTS,
     _redact_blind_scan_report, _resolve_bound_claim_stance, _trace_inline_lineage_graph,
@@ -162,6 +148,10 @@ from ._mcp_handlers import (
 
 def handle_tool_call(name: str, args: Mapping[str, Any] | None = None) -> dict[str, Any]:
     return dispatch_mcp_tool(name, args, sys.modules[__name__])
+
+
+def replay_quantitative(name: str, inputs: Mapping[str, Any]) -> dict[str, Any]:
+    return _replay_quantitative(name, inputs, sys.modules[__name__])
 
 
 MAX_BLANK_PREAMBLE_BYTES = 64
@@ -640,20 +630,13 @@ def _reject_json_constant(token: str) -> Any:
 
 
 def serve_stream(
-    in_stream: Any,
-    out_stream: Any,
-    *,
-    partial_frame_timeout_s: Optional[float] = 30.0,
-    enforce_session_handshake: bool = False,
+    in_stream: Any, out_stream: Any, *, partial_frame_timeout_s: Optional[float] = 30.0, enforce_session_handshake: bool = False,
 ) -> int:
     session = MCPSessionState(enforce_handshake=enforce_session_handshake)
     for frame_text, err_kind, is_lsp in _iter_bounded_stdio_frames(in_stream, partial_frame_timeout_s=partial_frame_timeout_s):
         if err_kind == "oversized":
-            _write_frame_to(
-                out_stream,
-                _rpc_error(None, -32600, f"Request frame exceeds maximum transport budget ({MAX_MCP_FRAME_BYTES} bytes)"),
-                lsp_framing=is_lsp,
-            )
+            msg = f"Request frame exceeds maximum transport budget ({MAX_MCP_FRAME_BYTES} bytes)"
+            _write_frame_to(out_stream, _rpc_error(None, -32600, msg), lsp_framing=is_lsp)
             continue
         if err_kind in ("invalid_utf8", "invalid_header", "truncated", "stall_timeout", "ambiguous_text_length"):
             reason = "unsupported newline-translated text stream: byte length is ambiguous" if err_kind == "ambiguous_text_length" else err_kind

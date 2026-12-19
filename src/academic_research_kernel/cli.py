@@ -210,8 +210,8 @@ def main(argv: list[str] | None = None) -> int:
                     s.reconfigure(encoding="utf-8")
                 except Exception:
                     pass
-    if not (3, 10) <= sys.version_info[:2] < (3, 15):
-        print("academic-research-kernel requires Python 3.10–3.14", file=sys.stderr)
+    if not (3, 10) <= sys.version_info[:2] < (3, 16):
+        print("academic-research-kernel requires Python 3.10–3.15", file=sys.stderr)
         return 2
 
     parser = argparse.ArgumentParser(prog="academic-research-kernel", description=__doc__)
@@ -361,7 +361,11 @@ def main(argv: list[str] | None = None) -> int:
     p_oa.add_argument("--fallback-all", action="store_true")
 
     for cr_alias in ("cross-review", "review-panel"):
-        p_cr = sub.add_parser(cr_alias, help="Multi-model sparse deliberation: blind plan, issue clustering, anonymous challenge, and minority-protected synthesis")
+        p_cr = sub.add_parser(
+            cr_alias, help="Multi-model sparse deliberation: blind plan, issue clustering, anonymous challenge, and minority-protected synthesis",
+            epilog="Read convergence_status first. unresolved_count counts ledger entries only; "
+                   "receipt.convergence.unresolved_issues_count also includes unadjudicated contradictions.",
+        )
         p_cr.add_argument("stream_dir", nargs="?")
         p_cr.add_argument("--stream", dest="stream_opt")
         p_cr.add_argument("--stage", choices=["plan", "merge", "challenge", "synthesize", "all", "status", "pairings"], default="status")
@@ -421,7 +425,9 @@ def main(argv: list[str] | None = None) -> int:
     p_lg.add_argument("--verdict", choices=["positive", "negative", "inconclusive", "unverifiable"], default=None)
     p_lg.add_argument("--is-negative-result", action="store_true")
     p_lg.add_argument("--superseded-by")
-    p_lg.add_argument("--strict-provenance", action="store_true", help="Fail validate-ceg if supported claims lack kernel-executed provenance")
+    p_lg.add_argument("--strict-provenance", action="store_true",
+                      help="Require at least one authenticated support edge per supported claim, backed by the kernel. "
+                           "See provenance_summary. This does not verify the claim text.")
     p_lg.add_argument("--output")
 
     p_res = sub.add_parser("research", help="Prepare/finish/replay/compare/skill paper research workflow")

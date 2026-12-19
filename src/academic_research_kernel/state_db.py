@@ -8,14 +8,12 @@ watcher state), paired with strict semantic/schema admission at the API boundary
 from __future__ import annotations
 
 import collections.abc
-from contextlib import contextmanager
-import hashlib
+from contextlib import contextmanager, suppress
 import hmac
 import json
 import os
 from pathlib import Path
 import re
-import secrets
 import sqlite3
 import threading
 from typing import Any, Iterable, Iterator, Mapping, Optional
@@ -25,6 +23,7 @@ from ._stdlib import (
     ARK_SQLITE_USER_VERSION,
     DOI_RE,
     _SQLITE_INIT_LOCK,
+    begin_immediate,
     canonical_json,
     configure_sqlite_connection,
     freeze,
@@ -39,40 +38,6 @@ from ._stdlib import (
     validate_schema,
     verify_or_claim_sqlite_identity,
 )
-
-ALLOWED_ARTIFACT_KINDS: frozenset[str] = frozenset({
-    "data_snapshot",
-    "source",
-    "computed_evidence",
-    "table_cell",
-    "statistic_artifact",
-    "research_object",
-    "research_documents",
-    "lineage_receipt",
-    "paper_extraction",
-    "paper_comparison",
-    "reproduction_receipt",
-    "literature_delta",
-    "retraction_delta",
-    "systematic_review",
-    "evidence_receipt",
-    "compute_receipt",
-    "computation_artifact",
-    "quantitative_audit",
-    "opaque_manuscript",
-    "literature_analysis",
-    "claim_evidence_graph",
-    "decision_ledger",
-    "cross_review_artifact",
-    "review_run_receipt",
-    "review_panel_spec",
-    "review_finding",
-    "review_result",
-    "artifact_ingestion_receipt",
-    "research_artifact_envelope",
-    "ingestion_kernel_state",
-    "legacy_academic_evidence",
-})
 
 KIND_SCHEMA_MAP: Mapping[str, str] = {
     "research_object": "research-object.schema.json",
@@ -113,6 +78,7 @@ ALLOWED_LINEAGE_RELATIONS: frozenset[str] = frozenset({
 
 from ._state_ceg_decisions import _StateCegDecisionMixin
 from ._state_execution_auth import (
+    ALLOWED_PORTABLE_ARTIFACT_KINDS as ALLOWED_ARTIFACT_KINDS,
     ALLOWED_CLAIM_RELATIONS,
     ALLOWED_CLAIM_STATUSES,
     ALLOWED_DECISION_VERDICTS,
@@ -134,6 +100,7 @@ from ._state_execution_auth import (
     _verify_execution_row_dict,
     add_decision_authority,
     build_portable_replay_counts,
+    opt_table_rows,
     canonical_literature_watch_key,
     canonical_payload_from_execution,
     compute_kernel_execution_id,
@@ -152,6 +119,45 @@ from ._state_validators import (
     validate_decision_ledger_semantics,
     validate_lineage_receipt_semantics,
     validate_receipt_ref_dict,
+)
+
+
+_CLAIM_EDGE_COLUMNS = """(
+    src_claim_id TEXT NOT NULL,
+    dst_claim_id TEXT NOT NULL,
+    relation TEXT NOT NULL CHECK (relation IN ('depends_on', 'refines', 'contradicts', 'corroborates', 'cites')),
+    CHECK (src_claim_id != dst_claim_id),
+    PRIMARY KEY (src_claim_id, dst_claim_id, relation),
+    FOREIGN KEY (src_claim_id) REFERENCES claims(claim_id),
+    FOREIGN KEY (dst_claim_id) REFERENCES claims(claim_id)
+) STRICT;"""
+
+_CLAIM_EDGE_GUARDS = (
+    """CREATE TRIGGER IF NOT EXISTS trg_claim_edges_no_cycle
+BEFORE INSERT ON claim_edges
+WHEN NEW.relation IN ('depends_on', 'refines')
+BEGIN
+    SELECT CASE WHEN EXISTS (
+        WITH RECURSIVE reach(node) AS (
+            SELECT NEW.dst_claim_id
+            UNION
+            SELECT e.dst_claim_id FROM claim_edges e
+            JOIN reach r ON e.src_claim_id = r.node
+            WHERE e.relation IN ('depends_on', 'refines')
+        )
+        SELECT 1 FROM reach WHERE node = NEW.src_claim_id
+    ) THEN RAISE(ABORT, 'Cycle detected in claim_edges') END;
+END;""",
+    """CREATE TRIGGER IF NOT EXISTS trg_claim_edges_immutable_upd
+BEFORE UPDATE ON claim_edges
+BEGIN
+    SELECT RAISE(ABORT, 'claim_edges table is append-only');
+END;""",
+    """CREATE TRIGGER IF NOT EXISTS trg_claim_edges_immutable_del
+BEFORE DELETE ON claim_edges
+BEGIN
+    SELECT RAISE(ABORT, 'claim_edges table is append-only');
+END;""",
 )
 
 
@@ -265,43 +271,9 @@ BEGIN
     SELECT RAISE(ABORT, 'claim_evidence table is append-only');
 END;
 
-CREATE TABLE IF NOT EXISTS claim_edges (
-    src_claim_id TEXT NOT NULL,
-    dst_claim_id TEXT NOT NULL,
-    relation TEXT NOT NULL CHECK (relation IN ('depends_on', 'refines', 'contradicts', 'corroborates', 'cites')),
-    CHECK (src_claim_id != dst_claim_id),
-    PRIMARY KEY (src_claim_id, dst_claim_id, relation),
-    FOREIGN KEY (src_claim_id) REFERENCES claims(claim_id),
-    FOREIGN KEY (dst_claim_id) REFERENCES claims(claim_id)
-) STRICT;
+CREATE TABLE IF NOT EXISTS claim_edges {_CLAIM_EDGE_COLUMNS}
 
-CREATE TRIGGER IF NOT EXISTS trg_claim_edges_no_cycle
-BEFORE INSERT ON claim_edges
-WHEN NEW.relation IN ('depends_on', 'refines')
-BEGIN
-    SELECT CASE WHEN EXISTS (
-        WITH RECURSIVE reach(node) AS (
-            SELECT NEW.dst_claim_id
-            UNION
-            SELECT e.dst_claim_id FROM claim_edges e
-            JOIN reach r ON e.src_claim_id = r.node
-            WHERE e.relation IN ('depends_on', 'refines')
-        )
-        SELECT 1 FROM reach WHERE node = NEW.src_claim_id
-    ) THEN RAISE(ABORT, 'Cycle detected in claim_edges') END;
-END;
-
-CREATE TRIGGER IF NOT EXISTS trg_claim_edges_immutable_upd
-BEFORE UPDATE ON claim_edges
-BEGIN
-    SELECT RAISE(ABORT, 'claim_edges table is append-only');
-END;
-
-CREATE TRIGGER IF NOT EXISTS trg_claim_edges_immutable_del
-BEFORE DELETE ON claim_edges
-BEGIN
-    SELECT RAISE(ABORT, 'claim_edges table is append-only');
-END;
+""" + "\n\n".join(_CLAIM_EDGE_GUARDS) + f"""
 
 CREATE TABLE IF NOT EXISTS decisions (
     decision_id TEXT PRIMARY KEY CHECK (length(trim(decision_id)) > 0),
@@ -357,6 +329,8 @@ CREATE TABLE IF NOT EXISTS decision_events (
     FOREIGN KEY (decision_id) REFERENCES decisions(decision_id),
     FOREIGN KEY (superseded_by_id) REFERENCES decisions(decision_id)
 ) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_decision_events_decision_seq ON decision_events(decision_id, seq);
 
 CREATE TRIGGER IF NOT EXISTS trg_decision_events_immutable_upd
 BEFORE UPDATE ON decision_events
@@ -596,6 +570,55 @@ def _watch_key(watcher: str, item_key: str) -> str:
     return _validated_doi(raw) if watcher == "retraction" else _require_str_id(raw, "item_key")
 
 
+def _has_table(conn, name):
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+class _WriteConnection(sqlite3.Connection):
+    """Keep transaction control with the manager, including on custom cursors."""
+    _ark_managed = _quarantined = False
+    _pending_timeout: int | None = None
+    _host_authorizer = _host_trace = None
+
+    def set_authorizer(self, authorizer_callback):
+        super().set_authorizer(self._authorize)
+        self._host_authorizer = authorizer_callback
+
+    def _authorize(self, action, *args):
+        if self._quarantined and not (action == sqlite3.SQLITE_TRANSACTION and args[0] == "ROLLBACK"):
+            return sqlite3.SQLITE_DENY
+        if self._ark_managed and (not self.in_transaction or action == sqlite3.SQLITE_TRANSACTION):
+            return sqlite3.SQLITE_DENY
+        if self._host_authorizer is None:
+            return sqlite3.SQLITE_OK
+        decision = self._host_authorizer(action, *args)
+        if action in (sqlite3.SQLITE_TRANSACTION, sqlite3.SQLITE_SAVEPOINT) and decision != sqlite3.SQLITE_OK:
+            return sqlite3.SQLITE_DENY  # IGNORE would silently skip transaction control.
+        return decision
+
+    if hasattr(sqlite3.Connection, "blobopen"):
+        def blobopen(self, table, column, row, /, *, readonly=False, name="main"):
+            # Native BLOB access skips SQL callbacks. Argument conversion may itself roll back.
+            handle = super().blobopen(table, column, row, readonly=readonly, name=name)
+            if self._quarantined or (self._ark_managed and not self.in_transaction):
+                handle.close()
+                raise sqlite3.OperationalError("Outer transaction is no longer active")
+            return handle
+
+    def set_trace_callback(self, trace_callback):
+        super().set_trace_callback(self._trace)
+        self._host_trace = trace_callback
+
+    def _trace(self, statement):
+        # Cached statements and already-prepared executemany iterations skip authorization.
+        try:
+            if self._host_trace is not None:
+                self._host_trace(statement)
+        finally:
+            if self._ark_managed and not self.in_transaction:
+                self.interrupt()
+
+
 class ResearchStateDB(_StateCegDecisionMixin):
     """Single-file ACID research ledger, claim-evidence graph, provenance DAG, and watcher store."""
 
@@ -625,14 +648,13 @@ class ResearchStateDB(_StateCegDecisionMixin):
         self._mem_conn: Optional[sqlite3.Connection] = None
 
         if self.db_path == ":memory:":
-            conn = sqlite3.connect(":memory:", timeout=10.0, isolation_level=None)
+            conn = sqlite3.connect(":memory:", timeout=10.0, isolation_level=None, factory=_WriteConnection)
             configure_sqlite_connection(conn, readonly=False)
             conn.executescript(SCHEMA_SQL)
             self._mem_conn = conn
         elif self.readonly:
             # Verify database exists and carries ARK3 identity immediately without mutating anything
-            conn = self._get_conn()
-            assert conn is not None
+            self._get_conn()
         else:
             assert self._resolved_path is not None
             self._resolved_path.parent.mkdir(parents=True, exist_ok=True)
@@ -680,61 +702,14 @@ class ResearchStateDB(_StateCegDecisionMixin):
                             conn.execute("DROP TRIGGER IF EXISTS trg_claim_edges_no_cycle")
                             conn.execute("DROP TRIGGER IF EXISTS trg_claim_edges_immutable_upd")
                             conn.execute("DROP TRIGGER IF EXISTS trg_claim_edges_immutable_del")
-                            conn.execute(
-                                """
-                                CREATE TABLE claim_edges_v4 (
-                                    src_claim_id TEXT NOT NULL,
-                                    dst_claim_id TEXT NOT NULL,
-                                    relation TEXT NOT NULL CHECK (relation IN ('depends_on', 'refines', 'contradicts', 'corroborates', 'cites')),
-                                    CHECK (src_claim_id != dst_claim_id),
-                                    PRIMARY KEY (src_claim_id, dst_claim_id, relation),
-                                    FOREIGN KEY (src_claim_id) REFERENCES claims(claim_id),
-                                    FOREIGN KEY (dst_claim_id) REFERENCES claims(claim_id)
-                                ) STRICT
-                                """
-                            )
+                            conn.execute("CREATE TABLE claim_edges_v4 " + _CLAIM_EDGE_COLUMNS)
                             conn.execute(
                                 "INSERT INTO claim_edges_v4 (src_claim_id, dst_claim_id, relation) SELECT src_claim_id, dst_claim_id, relation FROM claim_edges"
                             )
                             conn.execute("DROP TABLE claim_edges")
                             conn.execute("ALTER TABLE claim_edges_v4 RENAME TO claim_edges")
-                            conn.execute(
-                                """
-                                CREATE TRIGGER trg_claim_edges_no_cycle
-                                BEFORE INSERT ON claim_edges
-                                WHEN NEW.relation IN ('depends_on', 'refines')
-                                BEGIN
-                                    SELECT CASE WHEN EXISTS (
-                                        WITH RECURSIVE reach(node) AS (
-                                            SELECT NEW.dst_claim_id
-                                            UNION
-                                            SELECT e.dst_claim_id FROM claim_edges e
-                                            JOIN reach r ON e.src_claim_id = r.node
-                                            WHERE e.relation IN ('depends_on', 'refines')
-                                        )
-                                        SELECT 1 FROM reach WHERE node = NEW.src_claim_id
-                                    ) THEN RAISE(ABORT, 'Cycle detected in claim_edges') END;
-                                END
-                                """
-                            )
-                            conn.execute(
-                                """
-                                CREATE TRIGGER trg_claim_edges_immutable_upd
-                                BEFORE UPDATE ON claim_edges
-                                BEGIN
-                                    SELECT RAISE(ABORT, 'claim_edges table is append-only');
-                                END
-                                """
-                            )
-                            conn.execute(
-                                """
-                                CREATE TRIGGER trg_claim_edges_immutable_del
-                                BEFORE DELETE ON claim_edges
-                                BEGIN
-                                    SELECT RAISE(ABORT, 'claim_edges table is append-only');
-                                END
-                                """
-                            )
+                            for guard in _CLAIM_EDGE_GUARDS:
+                                conn.execute(guard)
                             # Backfill legacy v3 decision_events.verdict_override rows for decisions without explicit corrections
                             legacy_overrides = conn.execute(
                                 """
@@ -775,11 +750,12 @@ class ResearchStateDB(_StateCegDecisionMixin):
     def _get_conn(self) -> sqlite3.Connection:
         if self._closed:
             raise RuntimeError("ResearchStateDB is closed")
-        if self._mem_conn is not None:
-            configure_sqlite_connection(self._mem_conn, readonly=False)
-            return self._mem_conn
-        conn = getattr(self._tls, "conn", None)
+        conn = self._mem_conn if self._mem_conn is not None else getattr(self._tls, "conn", None)
         if conn is not None:
+            if isinstance(conn, _WriteConnection) and conn._quarantined:
+                if conn.in_transaction:
+                    raise sqlite3.OperationalError("Connection quarantined: restore host permission and roll back")
+                conn._quarantined = False
             configure_sqlite_connection(conn, readonly=self.readonly)
             return conn
         assert self._resolved_path is not None
@@ -788,20 +764,17 @@ class ResearchStateDB(_StateCegDecisionMixin):
             if not checked.is_file():
                 raise FileNotFoundError(f"Research state database not found: {checked}")
             conn = sqlite3.connect(checked.as_uri() + "?mode=ro", uri=True, timeout=10.0, isolation_level=None)
-            try:
-                configure_sqlite_connection(conn, readonly=True)
-                verify_or_claim_sqlite_identity(conn, readonly=True)
-            except BaseException:
-                conn.close()
-                raise
         else:
-            conn = sqlite3.connect(str(checked), timeout=10.0, isolation_level=None)
-            try:
-                configure_sqlite_connection(conn, readonly=False)
+            conn = sqlite3.connect(str(checked), timeout=10.0, isolation_level=None, factory=_WriteConnection)
+        try:
+            configure_sqlite_connection(conn, readonly=self.readonly)
+            if self.readonly:
+                verify_or_claim_sqlite_identity(conn, readonly=True)
+            else:
                 conn.execute("PRAGMA synchronous = NORMAL")
-            except BaseException:
-                conn.close()
-                raise
+        except BaseException:
+            conn.close()
+            raise
         with self._lock:
             self._conns.append(conn)
         self._tls.conn = conn
@@ -814,10 +787,8 @@ class ResearchStateDB(_StateCegDecisionMixin):
                 self._mem_conn.close()
                 self._mem_conn = None
             for c in self._conns:
-                try:
+                with suppress(Exception):
                     c.close()
-                except Exception:
-                    pass
             self._conns.clear()
             if hasattr(self._tls, "conn"):
                 delattr(self._tls, "conn")
@@ -830,30 +801,68 @@ class ResearchStateDB(_StateCegDecisionMixin):
         """Explicit reentrant write unit-of-work; nested calls use SQLite SAVEPOINTs."""
         if self.readonly:
             raise PermissionError("Cannot start a write transaction on a read-only ResearchStateDB")
-        conn = self._get_conn()
         depth = self._tx_depth()
+        if depth and self._tls.tx_failure is not None:
+            raise sqlite3.OperationalError("Transaction aborted; exit the outer scope") from self._tls.tx_failure
+        conn = self._get_conn()
         if depth == 0:
-            run_with_sqlite_retry(lambda: conn.execute("BEGIN IMMEDIATE"))
-            self._tls.tx_depth = 1
+            assert isinstance(conn, _WriteConnection)
+            conn.set_authorizer(conn._host_authorizer)  # Expire previously prepared COMMITs.
+            conn.set_trace_callback(conn._host_trace)
+            if conn.in_transaction:
+                raise sqlite3.OperationalError("cannot start a transaction within a transaction")
+            if conn._host_authorizer is not None:
+                conn.execute("EXPLAIN ROLLBACK").close()  # Prepare only; policy can still change.
             try:
+                begin_immediate(conn)
+                conn._ark_managed = True
+                self._tls.tx_depth = 1
+                self._tls.tx_failure = None
                 yield conn
+                if self._tls.tx_failure is not None:
+                    raise self._tls.tx_failure
+                if not conn.in_transaction:
+                    raise sqlite3.OperationalError("Outer transaction is no longer active")
+                conn._ark_managed = False
                 conn.execute("COMMIT")
-            except BaseException:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+            except BaseException as primary:
+                conn._ark_managed = False
+                try:
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK")
+                except sqlite3.Error as cleanup:
+                    conn._quarantined = True
+                    with suppress(sqlite3.ProgrammingError):  # A closed connection cannot be rearmed.
+                        conn.set_authorizer(conn._host_authorizer)  # Expire cached writes, including COMMIT.
+                    cleanup.args = (*cleanup.args, "Connection quarantined: restore host permission and roll back")
+                    raise primary from cleanup
                 raise
             finally:
                 self._tls.tx_depth = 0
+                self._tls.tx_failure = None
         else:
+            # SQLITE_FULL may already have rolled back the outer transaction. A new
+            # outermost SAVEPOINT would commit independently on RELEASE.
+            if not conn.in_transaction:
+                raise sqlite3.OperationalError("Outer transaction is no longer active")
             sp = f"uow_sp_{depth}"
             conn.execute(f"SAVEPOINT {sp}")
             self._tls.tx_depth = depth + 1
             try:
                 yield conn
+                if self._tls.tx_failure is not None:
+                    raise self._tls.tx_failure
                 conn.execute(f"RELEASE SAVEPOINT {sp}")
-            except BaseException:
-                conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
-                conn.execute(f"RELEASE SAVEPOINT {sp}")
+            except BaseException as exc:
+                try:
+                    if conn.in_transaction:
+                        conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                        conn.execute(f"RELEASE SAVEPOINT {sp}")
+                    elif self._tls.tx_failure is None:
+                        self._tls.tx_failure = exc
+                except sqlite3.Error as cleanup:
+                    self._tls.tx_failure = exc
+                    raise exc from cleanup
                 raise
             finally:
                 self._tls.tx_depth = depth
@@ -1058,17 +1067,14 @@ class ResearchStateDB(_StateCegDecisionMixin):
         return freeze({"work_id": wid, "title": clean_title, "doi": norm_doi, "arxiv_id": norm_arxiv})
 
     def extract_authoritative_artifacts(self) -> dict[str, tuple[str, str, Any]]:
+        return self._portable_authority(ceg_only=False)
+
+    # Only the concrete stock class opts in to scoped CEG extraction.
+    _stock_authority_extractor = extract_authoritative_artifacts
+
+    def _portable_authority(self, *, ceg_only: bool) -> dict[str, tuple[str, str, Any]]:
         with self._read_snapshot() as conn:
-            imp_map: dict[str, dict[str, Any]] = {}
-            has_imp = (
-                conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='_imported_artifact_meta'"
-                ).fetchone()
-                is not None
-            )
-            if has_imp:
-                for ir in conn.execute("SELECT * FROM _imported_artifact_meta").fetchall():
-                    imp_map[str(ir["artifact_id"])] = dict(ir)
+            imp_map = {str(r["artifact_id"]): dict(r) for r in opt_table_rows(conn, "_imported_artifact_meta")}
             out: dict[str, tuple[str, str, Any]] = {}
             undigested_im: list[dict[str, Any]] = []
             for r in conn.execute("SELECT artifact_id, kind, payload_sha256, payload_json FROM artifacts").fetchall():
@@ -1081,18 +1087,12 @@ class ResearchStateDB(_StateCegDecisionMixin):
                     out[aid] = ("_imported_placeholder", eff_sha, im)
                 else:
                     out[aid] = (str(r["kind"]), str(r["payload_sha256"]), json.loads(str(r["payload_json"])))
-            has_lman = (
-                conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='_imported_ledger_manifest'"
-                ).fetchone()
-                is not None
-            )
-            if has_lman:
+            if _has_table(conn, "_imported_ledger_manifest"):
                 for mr in conn.execute("SELECT manifest_key, expected_sha256, artifact_id FROM _imported_ledger_manifest WHERE artifact_id IS NULL").fetchall():
                     mk = str(mr["manifest_key"])
                     ms = str(mr["expected_sha256"]).lower()
                     out[f"_manifest_claim:{mk}"] = ("_imported_manifest_claim", ms, {"manifest_key": mk, "expected_sha256": ms})
-            add_decision_authority(self, conn, out, undigested_im)
+            add_decision_authority(self, conn, out, undigested_im, ceg_only=ceg_only and not imp_map)
         return out
 
     def register_artifact(
@@ -1145,6 +1145,8 @@ class ResearchStateDB(_StateCegDecisionMixin):
                     conn.execute(f"RELEASE SAVEPOINT {sp}")
                     out.append(rec)
                 except Exception as exc:
+                    if not conn.in_transaction:
+                        raise
                     conn.execute(f"ROLLBACK TO SAVEPOINT {sp}")
                     conn.execute(f"RELEASE SAVEPOINT {sp}")
                     if atomic:
@@ -1154,69 +1156,46 @@ class ResearchStateDB(_StateCegDecisionMixin):
                     out.append(freeze({"artifact_id": safe_id, "status": "rejected", "error": str(exc)}))
         return tuple(out)
 
+    @staticmethod
+    def _lineage_ancestors(conn: sqlite3.Connection, aid: str, max_vm_steps: int) -> tuple[str, ...]:
+        steps = 0
+
+        def _budget() -> int:
+            nonlocal steps
+            steps += 1
+            return 1 if steps > max_vm_steps else 0
+
+        conn.set_progress_handler(_budget, 1000)
+        try:
+            rows = conn.execute(
+                """
+                WITH RECURSIVE anc(id) AS (
+                    SELECT parent_id FROM lineage_edges WHERE child_id = ?
+                    UNION
+                    SELECT e.parent_id FROM lineage_edges e JOIN anc a ON e.child_id = a.id
+                )
+                SELECT id FROM anc ORDER BY id
+                """,
+                (aid,),
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "interrupted" in str(exc).lower():
+                raise RuntimeError(f"Lineage trace exceeded VM step budget for {aid!r}") from exc
+            raise
+        finally:
+            conn.set_progress_handler(None, 0)
+        return tuple(str(r["id"]) for r in rows)
+
     def trace_lineage(self, artifact_id: str, *, max_vm_steps: int = 500_000) -> tuple[str, ...]:
         aid = _require_str_id(artifact_id, "artifact_id")
         with self._read_snapshot() as conn:
-            steps = 0
-
-            def _budget() -> int:
-                nonlocal steps
-                steps += 1
-                return 1 if steps > max_vm_steps else 0
-
-            conn.set_progress_handler(_budget, 1000)
-            try:
-                rows = conn.execute(
-                    """
-                    WITH RECURSIVE anc(id) AS (
-                        SELECT parent_id FROM lineage_edges WHERE child_id = ?
-                        UNION
-                        SELECT e.parent_id FROM lineage_edges e JOIN anc a ON e.child_id = a.id
-                    )
-                    SELECT id FROM anc ORDER BY id
-                    """,
-                    (aid,),
-                ).fetchall()
-            except sqlite3.OperationalError as exc:
-                if "interrupted" in str(exc).lower():
-                    raise RuntimeError(f"Lineage trace exceeded VM step budget for {aid!r}") from exc
-                raise
-            finally:
-                conn.set_progress_handler(None, 0)
-            return tuple(str(r["id"]) for r in rows)
+            return self._lineage_ancestors(conn, aid, max_vm_steps)
 
     def trace_lineage_verified(self, artifact_id: str, *, max_vm_steps: int = 500_000) -> dict[str, Any]:
         """Trace ancestor DAG and verify stored payload SHA-256 integrity inside a single MVCC read snapshot."""
         aid = _require_str_id(artifact_id, "artifact_id")
         with self._read_snapshot() as conn:
-            steps = 0
-
-            def _budget() -> int:
-                nonlocal steps
-                steps += 1
-                return 1 if steps > max_vm_steps else 0
-
-            conn.set_progress_handler(_budget, 1000)
-            try:
-                anc_rows = conn.execute(
-                    """
-                    WITH RECURSIVE anc(id) AS (
-                        SELECT parent_id FROM lineage_edges WHERE child_id = ?
-                        UNION
-                        SELECT e.parent_id FROM lineage_edges e JOIN anc a ON e.child_id = a.id
-                    )
-                    SELECT id FROM anc ORDER BY id
-                    """,
-                    (aid,),
-                ).fetchall()
-            except sqlite3.OperationalError as exc:
-                if "interrupted" in str(exc).lower():
-                    raise RuntimeError(f"Lineage trace exceeded VM step budget for {aid!r}") from exc
-                raise
-            finally:
-                conn.set_progress_handler(None, 0)
-
-            ancestors = tuple(str(r["id"]) for r in anc_rows)
+            ancestors = self._lineage_ancestors(conn, aid, max_vm_steps)
             all_nodes = (aid, *ancestors)
             art_rows = {
                 str(r["artifact_id"]): (str(r["payload_json"]), str(r["payload_sha256"]))
@@ -1654,13 +1633,7 @@ class ResearchStateDB(_StateCegDecisionMixin):
     def get_kernel_execution(self, execution_id: str) -> Optional[dict[str, Any]]:
         eid = _require_str_id(execution_id, "execution_id")
         with self._read_snapshot() as conn:
-            has_tbl = (
-                conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='kernel_executions'"
-                ).fetchone()
-                is not None
-            )
-            if not has_tbl:
+            if not _has_table(conn, "kernel_executions"):
                 return None
             row = conn.execute("SELECT * FROM kernel_executions WHERE execution_id = ?", (eid,)).fetchone()
         if row is None:
@@ -1748,13 +1721,7 @@ class ResearchStateDB(_StateCegDecisionMixin):
             for tbl in tables:
                 rows = conn.execute(f"SELECT * FROM {tbl}").fetchall()
                 dump[tbl] = sorted((dict(r) for r in rows), key=canonical_json)
-            has_bind = (
-                conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='artifact_execution_bindings'"
-                ).fetchone()
-                is not None
-            )
-            if has_bind:
+            if _has_table(conn, "artifact_execution_bindings"):
                 b_rows = conn.execute(
                     """
                     SELECT artifact_id, execution_id, verification_scope, provenance_tier, ingest_bound_claim_id
@@ -1789,11 +1756,6 @@ class ResearchStateDB(_StateCegDecisionMixin):
                 "_imported_ledger_manifest",
                 "_imported_ledger_uncertainties",
             ):
-                exists_row = conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (opt_tbl,)
-                ).fetchone()
-                if exists_row is not None:
-                    opt_rows = conn.execute(f"SELECT * FROM {opt_tbl}").fetchall()
-                    if opt_rows:
-                        dump[opt_tbl] = sorted((dict(r) for r in opt_rows), key=canonical_json)
+                if opt_rows := opt_table_rows(conn, opt_tbl):
+                    dump[opt_tbl] = sorted((dict(r) for r in opt_rows), key=canonical_json)
             return sha256_hex(canonical_json(dump))

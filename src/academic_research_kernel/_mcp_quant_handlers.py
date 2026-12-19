@@ -5,7 +5,7 @@ from dataclasses import asdict
 import math
 from typing import Any, Callable, Mapping, Optional
 
-from ._stdlib import safe_path, thaw
+from ._stdlib import freeze, safe_path, thaw
 
 
 def _canonical_payload_from_execution(eff_kind: str, exec_rec: Mapping[str, Any]) -> dict[str, Any]:
@@ -26,28 +26,58 @@ def _resolve_executed_artifact_payload(
     return resolve_executed_artifact_payload(kind, exec_rec, caller_payload if _has_caller_payload else OMIT_PAYLOAD)
 
 
-def _tool_academic_check_percentage(a: dict[str, Any], srv: Any) -> dict[str, Any]:
-    rec_mod = srv._mod("recompute")
-    denom = a.get("sample_size", a.get("n", a.get("denominator")))
-    if isinstance(a["count"], bool) or isinstance(denom, bool):
-        raise TypeError("count and sample_size must be integers, not booleans")
-    pct_res = rec_mod.check_percentage(a["count"], a["percent"], denominator=denom, decimals=a.get("decimals"))
-    pct_cons = pct_res.get("consistent") if isinstance(pct_res.get("consistent"), bool) else None
+def _replay_quantitative(name: str, inputs: Mapping[str, Any], srv: Any) -> dict[str, Any]:
+    """Recompute a numerical request, without a database, receipt or provenance claim."""
+    tool = srv.TOOL_ALIASES.get(name, name)
+    if tool not in _CALCULATIONS:
+        raise ValueError("Expected a quantitative tool")
+    if not isinstance(inputs, Mapping) or "db_path" in inputs:
+        raise ValueError("Replay requires a request object without db_path")
+    raw = dict(inputs)
+    snapshot = freeze(raw)  # Bound depth and reject cycles before recursive validation.
+    errors = srv._validate_tool_arguments(tool, raw)
+    if errors:
+        raise ValueError(f"Invalid tool arguments: {'; '.join(errors[:5])}")
+    args = thaw(snapshot)
+    backend = srv._mod("meta_core") if tool == "academic_meta_analyze" else srv._mod("recompute")
+    result = _CALCULATIONS[tool](args, backend)
+    return {"tool_name": tool, "kernel_version": srv.__version__, "inputs": args, "outputs": thaw(result)}
+
+
+def _run_quantitative(
+    a: dict[str, Any], srv: Any, name: str, scope: str,
+) -> dict[str, Any]:
+    # Only the adapter sees the storage destination and issues an execution ID.
+    inputs = {k: v for k, v in a.items() if k != "db_path"}
+    result = _CALCULATIONS[name](inputs, srv._mod("recompute"))
+    verdict = result.get("consistent")
     return srv._register_kernel_execution(
-        "academic_check_percentage",
-        a,
-        pct_res,
-        verification_scope="statistical_numerical_consistency",
-        consistent=pct_cons,
+        name, a, result, verification_scope=scope,
+        consistent=verdict if isinstance(verdict, bool) else None,
     )
 
 
+def _tool_academic_check_percentage(a: dict[str, Any], srv: Any) -> dict[str, Any]:
+    return _run_quantitative(a, srv, "academic_check_percentage", "statistical_numerical_consistency")
+
+
+def _compute_percentage(a: Mapping[str, Any], rec_mod: Any) -> dict[str, Any]:
+    denom = a.get("sample_size", a.get("n", a.get("denominator")))
+    if isinstance(a["count"], bool) or isinstance(denom, bool):
+        raise TypeError("count and sample_size must be integers, not booleans")
+    return rec_mod.check_percentage(a["count"], a["percent"], denominator=denom, decimals=a.get("decimals"))
+
+
 def _tool_academic_recompute_statistics(a: dict[str, Any], srv: Any) -> dict[str, Any]:
-    rec_mod = srv._mod("recompute")
+    return _run_quantitative(a, srv, "academic_recompute_statistics", "statistical_numerical_consistency")
+
+
+def _compute_statistics(a: Mapping[str, Any], rec_mod: Any) -> dict[str, Any]:
+    """Recompute validated inputs without writing an execution record."""
     if "params" in a:
         if "kind" not in a or a["kind"] is None:
             raise ValueError("Dispatch mode with 'params' requires 'kind'")
-        extra_stat_keys = set(a) - {"params", "kind", "db_path"}
+        extra_stat_keys = set(a) - {"params", "kind"}
         if extra_stat_keys:
             raise ValueError(f"Cannot mix kind+params dispatch with flat statistical fields: {sorted(extra_stat_keys)}")
         p = dict(a["params"] or {})
@@ -66,15 +96,7 @@ def _tool_academic_recompute_statistics(a: dict[str, Any], srv: Any) -> dict[str
         }
         if a["kind"] not in dispatch:
             raise ValueError(f"Unsupported statistics kind: {a['kind']!r}")
-        res_k = dispatch[a["kind"]](**p)
-        cons_k = res_k.get("consistent") if isinstance(res_k.get("consistent"), bool) else None
-        return srv._register_kernel_execution(
-            "academic_recompute_statistics",
-            a,
-            res_k,
-            verification_scope="statistical_numerical_consistency",
-            consistent=cons_k,
-        )
+        return dispatch[a["kind"]](**p)
 
     if "df" in a and "t_stat" not in a and "chi2_stat" not in a:
         raise ValueError("'df' requires 't_stat' or 'chi2_stat'")
@@ -362,25 +384,19 @@ def _tool_academic_recompute_statistics(a: dict[str, Any], srv: Any) -> dict[str
         if not out_stat:
             raise ValueError("; ".join(f"{k}: {v}" for k, v in partial_errors.items()))
         out_stat["partial_failure"] = partial_errors
-    eff_cons: Optional[bool] = None
     if partial_errors:
-        eff_cons = False if (False in verdict_flags) else None
-        if eff_cons is False:
+        if False in verdict_flags:
             out_stat["consistent"] = False
     elif verdict_flags:
-        eff_cons = _agg_tri_bool(verdict_flags)
-        out_stat["consistent"] = eff_cons
-    return srv._register_kernel_execution(
-        "academic_recompute_statistics",
-        a,
-        out_stat,
-        verification_scope="statistical_numerical_consistency",
-        consistent=eff_cons,
-    )
+        out_stat["consistent"] = _agg_tri_bool(verdict_flags)
+    return out_stat
 
 
 def _tool_academic_table_forensics(a: dict[str, Any], srv: Any) -> dict[str, Any]:
-    rec_mod = srv._mod("recompute")
+    return _run_quantitative(a, srv, "academic_table_forensics", "table_arithmetic_conservation")
+
+
+def _compute_table(a: Mapping[str, Any], rec_mod: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if a.get("partition") is not None:
         pt = a["partition"]
@@ -409,17 +425,14 @@ def _tool_academic_table_forensics(a: dict[str, Any], srv: Any) -> dict[str, Any
     tf_vals = [v.get("consistent") for v in out.values() if isinstance(v, dict) and "consistent" in v]
     tf_cons: Optional[bool] = False if (False in tf_vals) else (None if (None in tf_vals) else True)
     out["consistent"] = tf_cons
-    return srv._register_kernel_execution(
-        "academic_table_forensics",
-        a,
-        out,
-        verification_scope="table_arithmetic_conservation",
-        consistent=tf_cons,
-    )
+    return out
 
 
 def _tool_academic_meta_analyze(a: dict[str, Any], srv: Any) -> dict[str, Any]:
-    mc = srv._mod("meta_core")
+    return _compute_meta(a, srv._mod("meta_core"))
+
+
+def _compute_meta(a: Mapping[str, Any], mc: Any, *, loo_rows: Optional[Callable] = None) -> dict[str, Any]:
     studies = a["studies"]
     if not studies:
         raise ValueError("studies must be a non-empty list")
@@ -434,7 +447,10 @@ def _tool_academic_meta_analyze(a: dict[str, Any], srv: Any) -> dict[str, Any]:
             raise ValueError(f"studies[{idx}] requires finite yi and positive finite vi")
         yi.append(yv)
         vi.append(vv)
-    loo = [asdict(r) for r in mc.leave_one_out(yi, vi)] if len(yi) >= 2 else []
+    if loo_rows is None:
+        loo = [asdict(r) for r in mc.leave_one_out(yi, vi)] if len(yi) >= 2 else []
+    else:
+        loo = loo_rows(yi, vi)
     bias = None
     if len(yi) >= 3:
         try:
@@ -468,6 +484,14 @@ def _tool_academic_meta_analyze(a: dict[str, Any], srv: Any) -> dict[str, Any]:
         if len(set(mods)) >= 2:
             out_meta["meta_regression"] = mc.meta_regression(yi, vi, mods)
     return out_meta
+
+
+_CALCULATIONS = {
+    "academic_check_percentage": _compute_percentage,
+    "academic_recompute_statistics": _compute_statistics,
+    "academic_table_forensics": _compute_table,
+    "academic_meta_analyze": _compute_meta,
+}
 
 
 QUANT_TOOL_HANDLERS = {

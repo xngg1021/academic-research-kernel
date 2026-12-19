@@ -1,0 +1,164 @@
+{
+  "history": {
+    "3.1.0": {
+      "commit": "78da0cbbe355c50500809771c6e0e6ec429c7766",
+      "groups": {
+        "mcp": 2617,
+        "rest": 17042,
+        "state": 4161
+      },
+      "lines": 23820,
+      "modules": 34
+    },
+    "3.2.0": {
+      "commit": "fbac2a6b8d43a67bac6e809289b9b472e871df26",
+      "groups": {
+        "mcp": 3478,
+        "rest": 18022,
+        "state": 7909
+      },
+      "lines": 29409,
+      "modules": 41
+    }
+  },
+  "interface": {
+    "aliases": {
+      "academic_compute_probe": "academic_scfabric_hardware_probe",
+      "academic_recompute_stat": "academic_recompute_statistics",
+      "academic_resolve_work_identity": "research_object_resolve",
+      "academic_sanitize_double_blind": "academic_double_blind_sanitize",
+      "audit_anonymity": "academic_double_blind_sanitize",
+      "cross_review_deliberate": "academic_cross_review",
+      "lint_manuscript": "academic_pre_submission_lint",
+      "research_claim_register": "claim_evidence_add",
+      "resolve_work_identity": "research_object_resolve",
+      "run_meta_analysis": "academic_meta_analyze",
+      "verify_statistical_consistency": "academic_recompute_statistics"
+    },
+    "direct": [
+      "jsonschema>=4.23,<5",
+      "numpy>=1.26,<3",
+      "scipy>=1.11,<2",
+      "statsmodels>=0.14,<0.16"
+    ],
+    "entrypoints": {
+      "academic-research-kernel": "academic_research_kernel.cli:main",
+      "academic-research-kernel-mcp": "academic_research_kernel.mcp_server:main"
+    },
+    "exports": [
+      "ResearchStateDB",
+      "__version__",
+      "achieved_power_ttest",
+      "check_ci_consistency",
+      "check_p_match",
+      "check_percentage",
+      "cohens_d",
+      "normalize_historical_export",
+      "or_rr_from_2x2",
+      "p_from_chi2",
+      "p_from_f",
+      "p_from_t",
+      "validate_ceg_semantics",
+      "validate_computation_artifact_semantics",
+      "validate_decision_ledger_semantics",
+      "validate_lineage_receipt_semantics",
+      "z_from_beta_se"
+    ],
+    "schema_sha256": {
+      "claim-evidence-graph": "420915d54d356e04f3d705f2932c1fc79dc2308d9d436defc946ee54e6a93012",
+      "decision-ledger-receipt": "51d593bdb225bb294c40776ace580234876e180f631488d68324e24c0404b41a",
+      "review-run-receipt": "3bd08daa4e23887cce55f245ee5956abccfa79df99942b50344d1b8b9b816b70"
+    },
+    "tools": [
+      "academic_check_percentage",
+      "academic_cross_review",
+      "academic_double_blind_sanitize",
+      "academic_meta_analyze",
+      "academic_openreview_audit",
+      "academic_pre_submission_lint",
+      "academic_recompute_statistics",
+      "academic_retraction_watch",
+      "academic_scfabric_hardware_probe",
+      "academic_table_forensics",
+      "academic_verify_source",
+      "claim_evidence_add",
+      "claim_evidence_trace",
+      "claim_evidence_validate",
+      "decision_ledger_validate",
+      "decision_record",
+      "decision_trace",
+      "decision_transition",
+      "research_artifact_ingest",
+      "research_artifact_validate",
+      "research_lineage_trace",
+      "research_object_resolve",
+      "research_receipt_verify",
+      "research_state_ingest"
+    ]
+  },
+  "ledger": {
+    "ceg": {
+      "identical": true,
+      "protocol": "claim-evidence-graph-1.0",
+      "repeat_writes": 0
+    },
+    "checks": [
+      {
+        "cli_exit": 0,
+        "strict": false,
+        "summary": {
+          "external_unverified_support_edges": 1,
+          "kernel_executed_support_edges": 0,
+          "unverified_support_claim_ids": [
+            "c"
+          ]
+        },
+        "valid": true
+      },
+      {
+        "cli_exit": 1,
+        "strict": true,
+        "summary": {
+          "external_unverified_support_edges": 1,
+          "kernel_executed_support_edges": 0,
+          "unverified_support_claim_ids": [
+            "c"
+          ]
+        },
+        "valid": false
+      }
+    ],
+    "claim_status": "supported",
+    "decision_ledger": {
+      "identical": true,
+      "protocol": "decision-ledger-1.0",
+      "repeat_writes": 0
+    }
+  },
+  "reviews": {
+    "agreement": {
+      "contradictions": 0,
+      "planned": 0,
+      "skipped": 0,
+      "status": "CONVERGED",
+      "unresolved_count": 0,
+      "unresolved_issues_count": 0
+    },
+    "conflict": {
+      "contradictions": 1,
+      "planned": 0,
+      "skipped": 1,
+      "status": "UNRESOLVED_CONTESTED",
+      "unresolved_count": 0,
+      "unresolved_issues_count": 1
+    },
+    "third_pending": {
+      "contradictions": 1,
+      "planned": 1,
+      "skipped": 0,
+      "status": "PARTIAL_PROGRESS",
+      "unresolved_count": 0,
+      "unresolved_issues_count": 1
+    }
+  }
+}

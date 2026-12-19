@@ -423,30 +423,23 @@ def _trace_inline_lineage_graph(graph: Mapping[str, Any], target_id: str) -> dic
             state[up] = 1
             dfs_stack.append((up, sorted(parents_by_child.get(up, ())), 0))
 
-    if has_cycle:
+    if has_cycle or broken_refs:
+        if has_cycle:
+            status = "cycle_detected"
+            detail = f"Cycle detected in lineage closure of {tid!r}"
+        else:
+            status = "broken_chain"
+            detail = "; ".join(broken_refs)
         return {
             "artifact_id": tid,
             "target_id": tid,
             "ancestors": sorted(visited),
             "root_ancestors": [],
             "chain_length": 0,
-            "verification_status": "cycle_detected",
-            "topology_status": "cycle_detected",
+            "verification_status": status,
+            "topology_status": status,
             "content_verification": "unchecked",
-            "error_detail": f"Cycle detected in lineage closure of {tid!r}",
-        }
-
-    if broken_refs:
-        return {
-            "artifact_id": tid,
-            "target_id": tid,
-            "ancestors": sorted(visited),
-            "root_ancestors": [],
-            "chain_length": 0,
-            "verification_status": "broken_chain",
-            "topology_status": "broken_chain",
-            "content_verification": "unchecked",
-            "error_detail": "; ".join(broken_refs),
+            "error_detail": detail,
         }
 
     # Root ancestors = upstream entities with no further transitive upstream entity (traversing through activities)

@@ -47,14 +47,8 @@ def _legacy_retraction_spec(doi: str, entry: Any) -> _LegacyWatchSpec:
 
 def canonical_evidence_claim_digest(claim_item: Mapping[str, Any]) -> str:
     """Compute canonical SHA-256 digest of a claim item inside an AcademicEvidenceReceipt."""
-    payload = {
-        "claim": claim_item.get("claim", ""),
-        "evidence_type": claim_item.get("evidence_type", ""),
-        "locator": claim_item.get("locator", ""),
-        "source": claim_item.get("source", ""),
-        "support_status": claim_item.get("support_status", ""),
-    }
-    return sha256_hex(canonical_json(payload))
+    keys = ("claim", "evidence_type", "locator", "source", "support_status")
+    return sha256_hex(canonical_json({k: claim_item.get(k, "") for k in keys}))
 
 
 _HEX64_LOWER_RE = re.compile(r"^[0-9a-f]{64}\Z")
@@ -118,10 +112,14 @@ def validate_computation_artifact_semantics(doc: Any) -> list[str]:
 
 def validate_academic_evidence_payload(payload: Any) -> list[str]:
     """Validate an AcademicEvidence physical receipt against legacy-academic-evidence.schema.json and inner claim digests."""
+    return _academic_payload_errors(payload, validate_schema)
+
+
+def _academic_payload_errors(payload, schema):
     if not isinstance(payload, Mapping):
         return ["AcademicEvidence payload must be a JSON object"]
     plain = thaw(payload)
-    errs = list(validate_schema(plain, "legacy-academic-evidence.schema.json"))
+    errs = list(schema(plain, "legacy-academic-evidence.schema.json"))
     if errs:
         return errs
     for idx, ci in enumerate(plain.get("claims") or ()):
@@ -171,7 +169,11 @@ def validate_lineage_receipt_semantics(
     strict_unknown_entities: bool = True,
 ) -> list[str]:
     """Verify structural DAG closure, status invariants, dual digests, and optional entity bytes on lineage-receipt-1.0."""
-    errs = list(validate_schema(doc, "lineage-receipt.schema.json"))
+    return _lineage_errors(doc, decoded_content, strict_unknown_entities, validate_schema)
+
+
+def _lineage_errors(doc, decoded_content, strict_unknown_entities, schema):
+    errs = list(schema(doc, "lineage-receipt.schema.json"))
     if errs or not isinstance(doc, Mapping):
         return errs or ["Lineage receipt must be a JSON object"]
 
@@ -520,7 +522,7 @@ def _inline_authority(declarations, receipts, decoded, known_content_keys, error
     return entries
 
 
-def _academic_db_status(authority, claim, sha, *, ledger_mode=False, receipt_ref=False):
+def _academic_db_status(authority, claim, sha, *, ledger_mode=False, receipt_ref=False, schema=validate_schema):
     """Distinguish an unknown external claim from contradictory evidence already in the DB."""
     manifest = authority.get(f"_manifest_claim:{claim}")
     if manifest is not None and manifest[0] != "_imported_manifest_claim":
@@ -545,7 +547,7 @@ def _academic_db_status(authority, claim, sha, *, ledger_mode=False, receipt_ref
             conflict |= aid == claim_placeholder and bool(pinned) and pinned != sha
             continue
         same_payload = digest.lower() == sha
-        if kind == "evidence_receipt" and isinstance(payload, Mapping) and not validate_academic_evidence_payload(payload):
+        if kind == "evidence_receipt" and isinstance(payload, Mapping) and not _academic_payload_errors(payload, schema):
             has_claim = any(canonical_evidence_claim_digest(c) == claim for c in payload["claims"])
             if has_claim:
                 other_editions.discard(digest.lower())
@@ -568,12 +570,8 @@ def assess_decision_ledger_verification(
     require_db_presence: bool = False,
 ) -> tuple[list[str], str]:
     """Preflight external references; only the DB's own persisted ledger requires their presence."""
-    if errors := document_identifier_errors(doc, "decision_ledger"):
-        return errors, "validation_failed"
-    declarations = collect_artifact_declarations(doc, graph=False) if isinstance(doc, Mapping) else None
     return _assess_ledger_records(doc, receipts=receipts, content_payloads=content_payloads,
-                                  authoritative_artifacts=authoritative_artifacts, declarations=declarations,
-                                  require_db_presence=require_db_presence)
+                                  authoritative_artifacts=authoritative_artifacts, require_db_presence=require_db_presence)
 
 
 def _assess_ledger_records(
@@ -582,10 +580,13 @@ def _assess_ledger_records(
     receipts: Optional[Mapping[str, Any]] = None,
     content_payloads: Optional[Mapping[str, Any]] = None,
     authoritative_artifacts: Optional[Mapping[str, tuple[str, str, Any]]] = None,
-    declarations=None,
+    schema=validate_schema,
     require_db_presence: bool = False,
 ) -> tuple[list[str], str]:
-    errs = list(validate_schema(doc, "decision-ledger-receipt.schema.json"))
+    if errors := document_identifier_errors(doc, "decision_ledger"):
+        return errors, "validation_failed"
+    declarations = collect_artifact_declarations(doc, graph=False) if isinstance(doc, Mapping) else None
+    errs = list(schema(doc, "decision-ledger-receipt.schema.json"))
     if not isinstance(doc, Mapping):
         return (errs or ["Ledger must be a JSON object"]), "validation_failed"
 
@@ -659,9 +660,7 @@ def _assess_ledger_records(
                         f"verification_manifest[{mk_s!r}] digest {ms_s[:12]} disagrees with stored DB artifact digest {exp_db_dig[:12]}"
                     )
                 elif db_kind == "lineage_receipt" and isinstance(db_pay, Mapping):
-                    l_errs_db_m = validate_lineage_receipt_semantics(
-                        db_pay, decoded_content=dec_content, strict_unknown_entities=False
-                    )
+                    l_errs_db_m = _lineage_errors(db_pay, dec_content, False, schema)
                     if l_errs_db_m or not _lineage_status_usable(db_pay):
                         errs.append(
                             f"verification_manifest[{mk_s!r}] references failed or content-mismatched lineage_receipt ({db_pay.get('verification_status')!r})"
@@ -669,7 +668,7 @@ def _assess_ledger_records(
                 elif dec_content is not None and mk_s in dec_content and sha256_hex(dec_content[mk_s]) != ms_s:
                     errs.append(f"verification_manifest[{mk_s!r}] content_payloads SHA-256 mismatch")
             else:
-                status = _academic_db_status(authoritative_artifacts, mk_s, ms_s, ledger_mode=True)
+                status = _academic_db_status(authoritative_artifacts, mk_s, ms_s, ledger_mode=True, schema=schema)
                 if status != "physical":
                     every_ref_physically_verified = False
                     if status == "conflict" or (require_db_presence and status == "absent"):
@@ -765,9 +764,7 @@ def _assess_ledger_records(
                     errs.append(f"{ctx} lineage receipt_digest {rdig[:12]} != DB artifact digest {exp_db_dig[:12]} for {rid!r}")
                     return False
                 if db_kind == "lineage_receipt" and isinstance(db_pay, Mapping):
-                    l_errs_db_r = validate_lineage_receipt_semantics(
-                        db_pay, decoded_content=dec_content, strict_unknown_entities=False
-                    )
+                    l_errs_db_r = _lineage_errors(db_pay, dec_content, False, schema)
                     if l_errs_db_r or not _lineage_status_usable(db_pay):
                         errs.append(
                             f"{ctx} lineage_receipt {rid!r} failed verification or status={db_pay.get('verification_status')!r}"
@@ -815,7 +812,7 @@ def _assess_ledger_records(
                     errs.append(f"{ctx} academic_evidence claim_digest {cdig!r} not verified in verification_manifest")
                 return False
             if authoritative_artifacts is not None:
-                status = _academic_db_status(authoritative_artifacts, cdig, psha, ledger_mode=True, receipt_ref=True)
+                status = _academic_db_status(authoritative_artifacts, cdig, psha, ledger_mode=True, receipt_ref=True, schema=schema)
                 if status != "physical":
                     every_ref_physically_verified = False
                     if status == "conflict" or (require_db_presence and status == "absent"):
@@ -1684,26 +1681,16 @@ def validate_ceg_semantics(
             if "normalized_text" in cobj and cobj.get("normalized_text") != exp_nt:
                 semantic_errors.append(f"claim {cid!r} normalized_text disagrees with text")
             exp_cd_v3 = sha256_hex(exp_nt)
-            exp_cd_v2 = sha256_hex(
-                canonical_json(
-                    {
-                        "claim_type": cobj.get("claim_type", "empirical_finding"),
-                        "locator": cobj.get("locator") or "",
-                        "target_work_id": cobj.get("target_work_id") or "",
-                        "text": exp_nt,
-                    }
-                )
-            )
+            exp_cd_v2 = sha256_hex(canonical_json({
+                "claim_type": cobj.get("claim_type", "empirical_finding"),
+                "locator": cobj.get("locator") or "", "target_work_id": cobj.get("target_work_id") or "", "text": exp_nt,
+            }))
             if "claim_digest" in cobj and cobj.get("claim_digest") not in (exp_cd_v3, exp_cd_v2):
                 semantic_errors.append(f"claim {cid!r} claim_digest mismatch (expected {exp_cd_v3})")
         if "graph_digest" in ceg_root:
             body_for_digest = {
                 "protocol": "claim-evidence-graph-1.0",
-                "claims": ceg_root.get("claims"),
-                "evidence_anchors": ceg_root.get("evidence_anchors"),
-                "support_edges": ceg_root.get("support_edges"),
-                "claim_relations": ceg_root.get("claim_relations"),
-                "uncertainties": ceg_root.get("uncertainties"),
+                **{k: ceg_root.get(k) for k in ("claims", "evidence_anchors", "support_edges", "claim_relations", "uncertainties")},
             }
             exp_gd_v3 = sha256_hex(canonical_json(body_for_digest))
             exp_gd_v2 = sha256_hex(canonical_json(dict(body_for_digest, graph_id=ceg_root.get("graph_id"))))
@@ -1752,20 +1739,9 @@ def validate_ceg_semantics(
         unres_cnt = unresolved_by_claim.get(cid, 0)
         if has_graph_errors:
             anchor_status = "invalid_graph"
-        elif (
-            neg_cnt > 0
-            or cid in contra_claim_ids
-            or cid in uncert_conflict_ids
-            or c_status in ("conflicted", "contested", "contradicted", "refuted")
-        ):
+        elif neg_cnt > 0 or cid in contra_claim_ids or cid in uncert_conflict_ids or c_status in ("conflicted", "contested", "contradicted", "refuted"):
             anchor_status = "conflicted"
-        elif (
-            pos_cnt > 0
-            and norm_txt
-            and unres_cnt == 0
-            and cid not in uncert_unverifiable_ids
-            and c_status not in ("unverifiable", "unresolved", "out_of_scope")
-        ):
+        elif pos_cnt > 0 and norm_txt and unres_cnt == 0 and cid not in uncert_unverifiable_ids and c_status not in ("unverifiable", "unresolved", "out_of_scope"):
             anchor_status = "eligible"
         else:
             anchor_status = "unsupported"

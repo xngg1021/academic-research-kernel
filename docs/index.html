@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>academic-research-kernel v3.2.0 — 确定性论文核查与投稿门禁内核</title>
+  <title>academic-research-kernel v3.3.0 — 确定性论文核查、无状态定量重放与投稿门禁内核</title>
   <style>
     :root {
       --bg: #ffffff;
@@ -308,11 +308,11 @@
     <header>
       <div class="topbar">
         <div>
-          <div class="brand-tag">io.github.xngg1021/academic-research-kernel · v3.2.0 · CLI + stdio MCP + 7 Skills</div>
-          <h1 data-lang-zh>academic-research-kernel <code>v3.2.0</code></h1>
-          <h1 data-lang-en>academic-research-kernel <code>v3.2.0</code></h1>
-          <p class="lead" data-lang-zh>离线优先的确定性论文统计核查、多文件 LaTeX 双盲投稿门禁与事务化 SQLite 证据状态内核。</p>
-          <p class="lead" data-lang-en>Offline-first deterministic scholarly verification, multi-file LaTeX submission gates, and transactional SQLite evidence state.</p>
+          <div class="brand-tag">io.github.xngg1021/academic-research-kernel · v3.3.0 · Python 3.10–3.15 · CLI + stdio MCP + Python Replay + 7 Skills</div>
+          <h1 data-lang-zh>academic-research-kernel <code>v3.3.0</code></h1>
+          <h1 data-lang-en>academic-research-kernel <code>v3.3.0</code></h1>
+          <p class="lead" data-lang-zh>离线优先的论文统计核查、无状态定量重放、多文件 LaTeX 双盲投稿门禁与受控 SQLite 状态内核。</p>
+          <p class="lead" data-lang-en>Offline-first deterministic scholarly verification, stateless quantitative replay, multi-file LaTeX submission gates, and host-guarded SQLite evidence state.</p>
           <div class="doc-links" data-lang-zh>
             <a href="../README.zh-CN.md">Markdown 主页</a>
             <a href="getting-started.zh-CN.md">快速入门分页</a>
@@ -337,16 +337,16 @@
 
     <nav class="tabs" role="tablist">
       <button type="button" class="tab-btn" role="tab" data-tab="overview" aria-selected="true" onclick="switchTab('overview')">
-        <span data-lang-zh>1. 总览与 v3.2 入门变化</span><span data-lang-en>1. Overview &amp; v3.2 Onboarding</span>
+        <span data-lang-zh>1. 总览与 v3.3 核心更新</span><span data-lang-en>1. Overview &amp; v3.3 Highlights</span>
       </button>
       <button type="button" class="tab-btn" role="tab" data-tab="quickstart" aria-selected="false" onclick="switchTab('quickstart')">
         <span data-lang-zh>2. 快速上手与宿主接入</span><span data-lang-en>2. Quick Start &amp; Host Wiring</span>
       </button>
       <button type="button" class="tab-btn" role="tab" data-tab="architecture" aria-selected="false" onclick="switchTab('architecture')">
-        <span data-lang-zh>3. 黑白架构图与状态契约</span><span data-lang-en>3. Monochrome Architecture</span>
+        <span data-lang-zh>3. 双路径架构图与状态契约</span><span data-lang-en>3. Architecture &amp; State Contracts</span>
       </button>
       <button type="button" class="tab-btn" role="tab" data-tab="cases" aria-selected="false" onclick="switchTab('cases')">
-        <span data-lang-zh>4. 实测案例（含 OpenAI 手稿审计）</span><span data-lang-en>4. Empirical Case Studies</span>
+        <span data-lang-zh>4. 四组实测案例与基准收据</span><span data-lang-en>4. Empirical Case Studies</span>
       </button>
       <button type="button" class="tab-btn" role="tab" data-tab="tools" aria-selected="false" onclick="switchTab('tools')">
         <span data-lang-zh>5. 交互核验沙盒与 24 项工具</span><span data-lang-en>5. Interactive Verifier &amp; 24 Tools</span>
@@ -356,8 +356,8 @@
     <!-- TAB 1: OVERVIEW -->
     <section id="tab-overview" class="panel active" role="tabpanel">
       <div class="cmd-bar">
-        <span id="hero-cmd">uv tool install "academic-research-kernel[research]==3.2.0" &amp;&amp; academic-research-kernel doctor</span>
-        <button type="button" class="btn-outline" onclick="copyText('uv tool install &quot;academic-research-kernel[research]==3.2.0&quot; && academic-research-kernel doctor', this)">
+        <span id="hero-cmd">uv tool install "academic-research-kernel[research]" &amp;&amp; academic-research-kernel doctor</span>
+        <button type="button" class="btn-outline" onclick="copyText('uv tool install &quot;academic-research-kernel[research]&quot; && academic-research-kernel doctor', this)">
           <span data-lang-zh>复制命令</span><span data-lang-en>Copy</span>
         </button>
       </div>
@@ -389,13 +389,13 @@
         </div>
         <div class="card">
           <div>
-            <h3 data-lang-zh>接入 Claude / Codex / Hermes</h3>
-            <h3 data-lang-en>Wire Into MCP &amp; Skill Hosts</h3>
-            <p data-lang-zh>v3.2.0 提供零参数 MCP 入口 <code>academic-research-kernel-mcp</code>，插件不再绑定 Python 3.12。</p>
-            <p data-lang-en>v3.2.0 provides the zero-argument <code>academic-research-kernel-mcp</code> console entry point and removes the plugin’s Python 3.12 pin.</p>
+            <h3 data-lang-zh>接入 MCP 宿主或进程内重放</h3>
+            <h3 data-lang-en>Wire MCP Hosts or Replay In-Process</h3>
+            <p data-lang-zh>零参数启动 <code>academic-research-kernel-mcp</code>，或在 Python 内直接调用 <code>replay_quantitative()</code> 执行无状态数值复算，支持 Python 3.10 至 3.15。</p>
+            <p data-lang-en>Launch zero-argument <code>academic-research-kernel-mcp</code> or call <code>replay_quantitative()</code> directly in Python without SQLite side effects across Python 3.10–3.15.</p>
           </div>
           <button type="button" class="card-action" onclick="switchTab('quickstart')">
-            <span data-lang-zh>查看并复制五种接入配置&nbsp;→</span><span data-lang-en>Copy host wiring snippets&nbsp;→</span>
+            <span data-lang-zh>查看并复制六种接入配置&nbsp;→</span><span data-lang-en>Copy host &amp; Python snippets&nbsp;→</span>
           </button>
         </div>
         <div class="card card-muted">
@@ -411,40 +411,40 @@
         </div>
       </div>
 
-      <h2 data-lang-zh>v3.2.0 相比 v3.1.0 简化了哪些环境与接入配置</h2>
-      <h2 data-lang-en>How v3.2.0 Simplifies Environment &amp; Onboarding vs. v3.1.0</h2>
+      <h2 data-lang-zh>v3.3.0 与 v3.2.0 相比早期版本的工程演进</h2>
+      <h2 data-lang-en>Engineering Evolution Across v3.1.0 → v3.3.0</h2>
       <table>
         <thead>
           <tr>
-            <th data-lang-zh>对比项目</th><th data-lang-en>Dimension</th>
-            <th data-lang-zh>v3.1.0 原有要求</th><th data-lang-en>v3.1.0 Requirement</th>
-            <th data-lang-zh>v3.2.0 的变更与适用范围</th><th data-lang-en>Changes and scope in v3.2.0</th>
+            <th data-lang-zh>对比维度</th><th data-lang-en>Dimension</th>
+            <th data-lang-zh>v3.1.0 原有边界</th><th data-lang-en>v3.1.0 Baseline</th>
+            <th data-lang-zh>v3.2.0 与 v3.3.0 现行能力</th><th data-lang-en>v3.2.0 &amp; v3.3.0 Capabilities</th>
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td data-lang-zh><strong>插件 Python 版本限制</strong></td><td data-lang-en><strong>Plugin Python pinning</strong></td>
-            <td data-lang-zh><code>mcp.json</code> 硬编码 <code>--python 3.12</code></td><td data-lang-en><code>mcp.json</code> hardcoded <code>--python 3.12</code></td>
-            <td data-lang-zh>插件配置解除版本绑定；发行包支持 Python <code>3.10</code> 至 <code>3.14</code>。</td>
-            <td data-lang-en>The plugin configuration no longer pins Python; the distribution supports Python <code>3.10</code>–<code>3.14</code>.</td>
+            <td data-lang-zh><strong>Python 运行时覆盖</strong></td><td data-lang-en><strong>Python runtime support</strong></td>
+            <td data-lang-zh><code>mcp.json</code> 硬编码 <code>--python 3.12</code>，仅覆盖至 <code>3.14</code></td><td data-lang-en><code>mcp.json</code> hardcoded <code>--python 3.12</code>; capped at <code>3.14</code></td>
+            <td data-lang-zh>解除版本绑定并扩至 Python <code>3.10</code> 至 <code>3.15</code>，含 Windows 11 ARM 轮子验收；仅对 <code>3.15</code> 施加条件约束，不扰动 <code>3.10</code> 至 <code>3.14</code> 锁定版本。</td>
+            <td data-lang-en>Removed hardcoded pin and widened support to Python <code>3.10</code>–<code>3.15</code> (including Windows 11 ARM wheel checks) via conditional <code>3.15</code> constraints that leave <code>3.10</code>–<code>3.14</code> pins untouched.</td>
           </tr>
           <tr>
-            <td data-lang-zh><strong>MCP 启动入口与跨平台流</strong></td><td data-lang-en><strong>MCP binary &amp; stdio framing</strong></td>
-            <td data-lang-zh>需传子命令参数 <code>mcp</code>，Windows 文本流易受换行转换影响</td><td data-lang-en>Required <code>mcp</code> subcommand; Windows text pipes risked CRLF corruption</td>
-            <td data-lang-zh>新增零参数入口 <code>academic-research-kernel-mcp</code>，原生支持 Windows 二进制管道/Winsock 与 POSIX 高 fd <code>poll()</code>。</td>
-            <td data-lang-en>Dedicated zero-arg <code>academic-research-kernel-mcp</code> binary with clean Windows binary pipes/Winsock and high-fd POSIX <code>poll()</code>.</td>
+            <td data-lang-zh><strong>MCP 管道与无状态重放</strong></td><td data-lang-en><strong>MCP stdio &amp; stateless replay</strong></td>
+            <td data-lang-zh>需传子命令 <code>mcp</code>；进程内数值复算默认走带状态会话入口</td><td data-lang-en>Required <code>mcp</code> subcommand; in-process numerical checks went through stateful handlers</td>
+            <td data-lang-zh>零参数入口 <code>academic-research-kernel-mcp</code> 兼容 Windows 二进制管道与 POSIX 高描述符 <code>poll()</code>；<code>v3.3.0</code> 新增 <code>replay_quantitative(name, inputs)</code>，不触库、不签发 <code>execution_id</code>。</td>
+            <td data-lang-en>Zero-arg <code>academic-research-kernel-mcp</code> handles Windows binary pipes/Winsock and high-fd POSIX <code>poll()</code>; <code>v3.3.0</code> adds <code>replay_quantitative(name, inputs)</code> with zero SQLite or <code>execution_id</code> side effects.</td>
           </tr>
           <tr>
-            <td data-lang-zh><strong>科学计算依赖与延迟导入</strong></td><td data-lang-en><strong>Dependencies &amp; lazy imports</strong></td>
-            <td data-lang-zh>基础包自动安装 4 项依赖，顶层包未重导出状态库与统计快捷符号</td><td data-lang-en>4 core wheel deps installed automatically; fewer top-level convenience re-exports</td>
-            <td data-lang-zh><code>uv</code> 或 <code>pip</code> 安装四项基础 Python 依赖；无需安装 R 或 TeX 即可运行离线统计核查。顶层包通过 <code>PEP 562</code> 延迟导出，不在导入时加载 <code>scipy</code> 或 <code>statsmodels</code>。</td>
-            <td data-lang-en><code>uv</code> or <code>pip</code> installs four base Python dependencies; offline statistical checks require neither R nor TeX. Top-level <code>PEP 562</code> exports do not eagerly load <code>scipy</code> or <code>statsmodels</code>.</td>
+            <td data-lang-zh><strong>宿主事务隔离与账本预取</strong></td><td data-lang-en><strong>Host SQLite quarantine &amp; batched prefetch</strong></td>
+            <td data-lang-zh>缺少宿主 <code>set_authorizer</code> 下的中途失权隔离，CEG 导入逐条点查</td><td data-lang-en>No connection quarantine on mid-transaction authorizer revocation; per-row CEG probes</td>
+            <td data-lang-zh><code>_WriteConnection</code> 执行写前 <code>EXPLAIN ROLLBACK</code> 与必需 <code>PRAGMA</code> 校验，将抢锁限制在 <code>10</code> 秒内最多 <code>40</code> 次等待并在失权时进入 <code>_quarantined</code> 隔离；<code>_ceg_keyed_rows</code> 批量预取并保持整包代码体量低于 <code>v3.2.0</code>。</td>
+            <td data-lang-en><code>_WriteConnection</code> preflights <code>EXPLAIN ROLLBACK</code> and mandatory <code>PRAGMA</code>s, bounds lock waits to <code>&lt;= 10 s</code> (<code>40</code> slices), and quarantines on revoked rollback; <code>_ceg_keyed_rows</code> batches CEG probes while trimming total package LOC below <code>v3.2.0</code>.</td>
           </tr>
           <tr>
-            <td data-lang-zh><strong>密钥配置与跨设备合并</strong></td><td data-lang-en><strong>Keys &amp; portable state</strong></td>
-            <td data-lang-zh>已有 SQLite 状态与 JSON 导出；旧版部分导出缺少跨格式对照所需的摘要。</td><td data-lang-en>SQLite state and JSON exports already existed; some legacy exports lack digests needed for cross-format comparison.</td>
-            <td data-lang-zh>日常离线核查和内存 MCP 无需配置执行签名密钥。签发可跨进程验证的磁盘执行回执时须设 <code>ARK_EXECUTION_KEY_HEX</code>。<code>import-ceg</code> 与 <code>import-decisions</code> 支持导入便携 JSON，写前冲突预检与事务合并机制见架构页签。</td>
-            <td data-lang-en>Offline checks and in-memory MCP need no configured execution key. Set <code>ARK_EXECUTION_KEY_HEX</code> to issue disk-backed execution receipts verifiable across processes. <code>import-ceg</code> and <code>import-decisions</code> accept portable JSON; see the Architecture tab for pre-write conflict preflight and transactional merge guarantees.</td>
+            <td data-lang-zh><strong>判定语义与便携合并</strong></td><td data-lang-en><strong>Result contracts &amp; portable merges</strong></td>
+            <td data-lang-zh>多席评审未决计数与论断来源核验层级需人工对照源码区分</td><td data-lang-en>Unresolved review counts vs. authenticated support tiers required reading source code</td>
+            <td data-lang-zh>明确区分 <code>convergence_status</code> 与两类未决计数、<code>supported</code> 与 <code>strict_provenance</code> 执行鉴权；便携 <code>import-ceg</code> 与 <code>import-decisions</code> 保持写前冲突零物理写入。</td>
+            <td data-lang-en>Clarifies <code>convergence_status</code> vs. unresolved counts and <code>supported</code> vs. <code>strict_provenance</code> across CLI/MCP discovery while keeping zero-write preflight on portable merges.</td>
           </tr>
         </tbody>
       </table>
@@ -452,16 +452,18 @@
 
     <!-- TAB 2: QUICKSTART -->
     <section id="tab-quickstart" class="panel" role="tabpanel">
-      <h2 data-lang-zh>选择您的终端或智能体宿主一键复制接入配置</h2>
-      <h2 data-lang-en>Select Your Host to Copy Wiring Configuration</h2>
+      <h2 data-lang-zh>选择您的终端、Python 脚本或智能体宿主一键复制配置</h2>
+      <h2 data-lang-en>Select Your Host or Python Surface to Copy Configuration</h2>
       <div class="subtabs">
         <button type="button" class="subtab-btn active" onclick="switchHost('cli', this)">CLI Terminal</button>
+        <button type="button" class="subtab-btn" onclick="switchHost('python', this)">Python Replay (3.3)</button>
         <button type="button" class="subtab-btn" onclick="switchHost('claude', this)">Claude Code</button>
         <button type="button" class="subtab-btn" onclick="switchHost('codex', this)">OpenAI Codex</button>
         <button type="button" class="subtab-btn" onclick="switchHost('cursor', this)">Cursor / mcp.json</button>
         <button type="button" class="subtab-btn" onclick="switchHost('hermes', this)">Hermes Agent</button>
       </div>
-      <pre><code id="host-snippet">uv tool install "academic-research-kernel[research]==3.2.0"
+      <pre><code id="host-snippet"># Install latest published release from PyPI (or from a local 3.3.0 checkout via: uv tool install ".[research]" or base uv tool install .)
+uv tool install "academic-research-kernel[research]"
 academic-research-kernel doctor --json
 academic-research-kernel verify-work "10.1038/nature14539" --normalize-only
 academic-research-kernel lint-submission ./manuscript/main.tex --venue iclr --phase submission --check-academic-style</code></pre>
@@ -528,19 +530,19 @@ academic-research-kernel lint-submission ./manuscript/main.tex --venue iclr --ph
 
     <!-- TAB 3: ARCHITECTURE -->
     <section id="tab-architecture" class="panel" role="tabpanel">
-      <h2 data-lang-zh>黑白分层架构图：41 个模块，回归检查覆盖 107 条单向依赖边，无循环</h2>
-      <h2 data-lang-en>Monochrome layered architecture: 41 modules, 107 regression-checked directed edges, no cycles</h2>
+      <h2 data-lang-zh>双路径分层架构图：41 个模块、107 条无环受检依赖边与 26 份 JSON Schema</h2>
+      <h2 data-lang-en>Dual-path layered architecture: 41 modules, 107 regression-checked acyclic edges &amp; 26 JSON Schemas</h2>
       <div class="diagram-box" data-lang-zh>
-        <img src="assets/architecture.zh-CN.svg" alt="academic-research-kernel v3.2.0 中文黑白架构图" />
+        <img src="assets/architecture.zh-CN.svg" alt="academic-research-kernel v3.3.0 中文黑白架构图" />
       </div>
       <div class="diagram-box" data-lang-en>
-        <img src="assets/architecture.svg" alt="academic-research-kernel v3.2.0 Monochrome Architecture Diagram" />
+        <img src="assets/architecture.svg" alt="academic-research-kernel v3.3.0 Monochrome Architecture Diagram" />
       </div>
 
-      <p data-lang-zh>图中约 25 ms 指一次历史环境下的顶层包导入耗时，不是 CLI 或 MCP 启动时间。系统在写入 SQLite 前拒绝格式或语义错误的记录，也会拦截纯空白文本、首尾带空白的标识符和预检发现的跨文档冲突。存储异常时，顶层事务直接回滚，嵌套事务回滚至保存点。</p>
-      <p data-lang-en>The diagram’s approximate 25 ms refers to a historical top-level package import measurement, not CLI or MCP startup. Schema, semantic, blank-text, padded-identifier, and cross-document snapshot conflicts caught in preflight reject before the first SQLite write, while storage errors trigger a transaction rollback or, for nested writes, a rollback to the savepoint.</p>
-      <h2 data-lang-zh>v3.2.0 核心状态与隔离契约</h2>
-      <h2 data-lang-en>v3.2.0 Core State &amp; Isolation Invariants</h2>
+      <p data-lang-zh>图中约 25 ms 指顶层包惰性导入耗时，不包含解释器进程启动时间。纯计算重放路径（<code>replay_quantitative</code>）完全不触碰 SQLite；状态写入路径（<code>_WriteConnection</code>）在写入前拦截格式、语义与跨文档冲突，并在宿主设置授权回调时执行回滚预检与失权隔离。</p>
+      <p data-lang-en>The diagram’s 25 ms figure measures top-level lazy package import, excluding Python interpreter startup. The pure-compute path (<code>replay_quantitative</code>) never opens SQLite, while the state path (<code>_WriteConnection</code>) rejects schema, semantic, and cross-document conflicts before writing and isolates connections on mid-transaction rollback revocation.</p>
+      <h2 data-lang-zh>v3.3.0 核心状态、重放与隔离契约</h2>
+      <h2 data-lang-en>v3.3.0 Core State, Replay &amp; Isolation Invariants</h2>
       <table>
         <thead>
           <tr>
@@ -550,14 +552,14 @@ academic-research-kernel lint-submission ./manuscript/main.tex --venue iclr --ph
         </thead>
         <tbody>
           <tr>
-            <td><code>ResearchStateDB</code> (<code>SQLite STRICT + WAL</code>)</td>
-            <td data-lang-zh><code>13</code> 张公开关系表与 <code>14</code> 张 <code>STRICT</code> 导入侧表；<code>application_id = 0x41524B33, user_version = 4</code>。便携 JSON 导入在 <code>BEGIN</code> 前拒绝结构或 Schema 错误。顶层导入用 <code>BEGIN IMMEDIATE</code> 开启事务，写入前核验语义并检查快照冲突。预检拒绝时 <code>total_changes</code> 保持不变。存储出错时，顶层事务用 <code>ROLLBACK</code> 回滚，嵌套事务回滚到相应的 <code>SAVEPOINT</code>。</td>
-            <td data-lang-en><code>13</code> public tables and <code>14</code> <code>STRICT</code> import side tables; <code>application_id = 0x41524B33, user_version = 4</code>. Portable JSON imports reject structural and schema errors before <code>BEGIN</code>. Top-level imports run semantic and snapshot-conflict preflight inside <code>BEGIN IMMEDIATE</code> before writing. Preflight rejection leaves <code>total_changes</code> unchanged. Storage errors trigger <code>ROLLBACK</code> at the top level; nested transactions roll back to their <code>SAVEPOINT</code>.</td>
+            <td><code>ResearchStateDB</code> &amp; <code>_WriteConnection</code> (<code>SQLite STRICT + WAL</code>)</td>
+            <td data-lang-zh><code>13</code> 张公开关系表与 <code>14</code> 张 <code>STRICT</code> 导入侧表；<code>application_id = 0x41524B33, user_version = 4</code>。便携 JSON 导入在 <code>BEGIN</code> 前拒绝结构或 Schema 错误。顶层导入用 <code>BEGIN IMMEDIATE</code> 开启事务（写锁等待限制在 <code>10</code> 秒内最多 <code>40</code> 次切片且不重放业务函数体），写入前通过批量预取核验语义与快照冲突。预检拒绝时 <code>total_changes</code> 保持不变。存储出错时顶层事务用 <code>ROLLBACK</code> 回滚，嵌套事务回滚至 <code>SAVEPOINT</code>；宿主授权连接写前准备 <code>EXPLAIN ROLLBACK</code>，中途撤回回滚权限时立即进入 <code>_quarantined</code> 隔离态。</td>
+            <td data-lang-en><code>13</code> public tables and <code>14</code> <code>STRICT</code> import side tables; <code>application_id = 0x41524B33, user_version = 4</code>. Portable JSON imports reject structural and schema errors before <code>BEGIN</code>. Top-level imports acquire <code>BEGIN IMMEDIATE</code> within at most <code>40</code> short slices (<code>&lt;= 10 s</code>, never replaying caller bodies) and run batched preflight before writing; preflight rejection leaves <code>total_changes</code> unchanged. Storage errors trigger <code>ROLLBACK</code> or roll back to the active <code>SAVEPOINT</code>; host-authorized connections preflight <code>EXPLAIN ROLLBACK</code> and enter <code>_quarantined</code> isolation if rollback permission is revoked mid-transaction.</td>
           </tr>
           <tr>
-            <td><code>mcp_server.py</code> (<code>&lt; 700</code> lines)</td>
-            <td data-lang-zh>支持 <code>Content-Length</code> 与 <code>NDJSON</code> 分帧；仅协商版本为 <code>2025-03-26</code> 时接受数组批处理，其他版本返回 <code>-32600</code>。POSIX 使用支持高编号描述符的 <code>poll()</code>，Windows 支持二进制管道及 Winsock。输入帧截断时退出码为 <code>1</code>。</td>
-            <td data-lang-en>Supports <code>Content-Length</code> and <code>NDJSON</code> framing. Array batches are accepted only with negotiated protocol <code>2025-03-26</code>; other versions return <code>-32600</code>. POSIX uses high-descriptor <code>poll()</code>; Windows supports binary pipes and Winsock. Truncated frames cause exit status <code>1</code>.</td>
+            <td><code>mcp_server.py</code> &amp; <code>replay_quantitative</code> (<code>&lt; 700</code> lines)</td>
+            <td data-lang-zh>支持 <code>Content-Length</code> 与 <code>NDJSON</code> 分帧；仅协商版本为 <code>2025-03-26</code> 时接受数组批处理，其他版本返回 <code>-32600</code>。POSIX 使用支持高编号描述符的 <code>poll()</code>，Windows 支持二进制管道及 Winsock。<code>replay_quantitative(name, inputs)</code> 冻结输入并复算四项数值工具，拒收 <code>db_path</code>，不打开 SQLite，也不签发 <code>execution_id</code>。</td>
+            <td data-lang-en>Supports <code>Content-Length</code> and <code>NDJSON</code> framing; array batches require negotiated protocol <code>2025-03-26</code> (otherwise <code>-32600</code>). POSIX uses high-descriptor <code>poll()</code>; Windows supports binary pipes and Winsock. <code>replay_quantitative(name, inputs)</code> freezes inputs for the four numerical tools, rejects <code>db_path</code>, opens no SQLite connection, and mints no <code>execution_id</code>.</td>
           </tr>
           <tr>
             <td><code>controlled_read_pdf_pages</code> &amp; <code>controlled_urlopen</code></td>
@@ -601,8 +603,8 @@ academic-research-kernel lint-submission ./manuscript/main.tex --venue iclr --ph
             <tr>
               <td data-lang-zh><strong>正文未引用悬空书目</strong> (<code>UNCITED_BIBLIOGRAPHY_ENTRY</code>)</td>
               <td data-lang-en><strong>Uncited bibliography entries</strong> (<code>UNCITED_BIBLIOGRAPHY_ENTRY</code>)</td>
-              <td data-lang-zh>全集 <code>7,942</code> 条书目定义中，<strong><code>141</code> 篇手稿（<code>19.6%</code>）含 <code>645</code> 条正文从未引用的悬空条目</strong>（该次扫描耗时 <code>86.1 s</code>，<code>microtype[final]</code> 零误报；注：此项测度文末列目未被正文引用，非伪造外部 DOI）。</td>
-              <td data-lang-en>Across <code>7,942</code> bibliography definitions, <strong><code>141</code> papers (<code>19.6%</code>) list <code>645</code> entries never cited in the body</strong> (<code>86.1 s</code> for that run, zero false alarms on <code>microtype[final]</code>; measures unused references rather than fabricated external DOIs).</td>
+              <td data-lang-zh>全集 <code>7,942</code> 条书目定义中，<strong><code>141</code> 篇手稿（<code>19.6%</code>）含 <code>645</code> 条正文从未引用的悬空条目</strong>（该次扫描耗时 <code>86.1 s</code>，<code>microtype[final]</code> 零误报；统计文末列出但正文未引用的书目条目）。</td>
+              <td data-lang-en>Across <code>7,942</code> bibliography definitions, <strong><code>141</code> papers (<code>19.6%</code>) list <code>645</code> entries never cited in the body</strong> (<code>86.1 s</code> for that run, zero false alarms on <code>microtype[final]</code>; counts listed entries unused in body citations).</td>
             </tr>
             <tr>
               <td data-lang-zh><strong>跨文件未解标签与缺漏图件</strong> (<code>UNRESOLVED_REFERENCE</code>, <code>MISSING_INCLUDE</code>)</td>
@@ -650,8 +652,8 @@ academic-research-kernel lint-submission ./manuscript/main.tex --venue iclr --ph
         </table>
         <p data-lang-zh>主比较口径合计 <strong><code>83,364</code> 篇去重投稿（全镜像 <code>88,727</code> 篇）、<code>81,018</code> 篇有分论文、<code>276,114</code> 条官方正分评审</strong>（收据：<a href="benchmarks/peer-review-forensics-2025-2027-v2.json"><code>peer-review-forensics-2025-2027-v2.json</code></a>）。<strong><code>NeurIPS 2026</code> 公开镜像全量为 <code>9,390</code> 篇，分属三条赛道的六个子队列（<code>7,898 + 971 + 137 + 294 + 58 + 32 == 9,390</code>，共 <code>29,480</code> 条评审）</strong>：主轨录用词数中位数较 2025 年跃升 <code>+27.0%</code> 至 <code>494</code> 词，净超额同分率相近（<code>+5.13 pp</code> 对 <code>+5.04 pp</code>）；<code>Evaluations &amp; Datasets</code> 录用有分 <code>970</code> 篇（均分 <code>4.38</code>，中位 <code>507</code> 词）；<code>Position</code> 轨按 <code>1–5</code> 分 <code>agreement</code> 量表审计（录用 <code>137</code> 篇均分 <code>3.80</code>，公开拒稿 <code>32</code> 篇均分 <code>3.57</code>）；主轨公开拒稿 <code>294</code> 篇超额同分率达 <code>+11.79 pp</code>。<code>ICLR 2026</code> 五类主题词提及率由 Oral <code>48.2%</code> 单调升至桌拒 <code>63.6%</code>。</p>
         <p data-lang-en>Covers <strong><code>83,364</code> primary-cohort papers (<code>88,727</code> full-mirror unique), <code>81,018</code> scored papers, and <code>276,114</code> positive official reviews</strong> (<a href="benchmarks/peer-review-forensics-2025-2027-v2.json"><code>peer-review-forensics-2025-2027-v2.json</code></a>). <strong>Full <code>NeurIPS 2026</code> public-mirror partition across 6 cohorts (<code>7,898 + 971 + 137 + 294 + 58 + 32 == 9,390</code> papers, <code>29,480</code> reviews)</strong>: main-track median review length rose <code>+27.0%</code> to <code>494</code> words while net excess unanimity was similar (<code>+5.13 pp</code> vs. <code>+5.04 pp</code> in 2025); <code>Evaluations &amp; Datasets</code> accepted <code>970</code> scored papers (mean <code>4.38</code>, median <code>507</code> words); <code>Position</code> track uses a <code>1–5</code> <code>agreement</code> scale (<code>137</code> accepted at mean <code>3.80</code>, <code>32</code> public opt-in rejections at <code>3.57</code>); public main-track rejections (<code>294</code>) reach <code>+11.79 pp</code> excess unanimity. <code>ICLR 2026</code> topic-term prevalence rises monotonically from Oral (<code>48.2%</code>) to Desk Reject (<code>63.6%</code>).</p>
-        <p data-lang-zh>快照固定在 <code>50246193d6c542a110ea0e681d51fc5823277f7c</code> 与 <code>df0e4f2ffd81a8c4df478628ddbf9af2152c8d26</code>。公开镜像不含未公开投稿；主轨公开拒稿并非全部拒稿的代表样本。主题词统计来自<a href="benchmarks/iclr2026-openreview-incidence-receipt.json">独立的 ICLR 2026 收据</a>，不以主表评分队列为分母。</p>
-        <p data-lang-en>The mirrors are pinned to <code>50246193d6c542a110ea0e681d51fc5823277f7c</code> and <code>df0e4f2ffd81a8c4df478628ddbf9af2152c8d26</code>. The public mirror omits nonpublic submissions; public main-track rejections are not a representative sample of all rejections. Topic prevalence comes from a <a href="benchmarks/iclr2026-openreview-incidence-receipt.json">separate ICLR 2026 receipt</a> and uses a different denominator from the scoring table.</p>
+        <p data-lang-zh>镜像固定于 <code>50246193d6c542a110ea0e681d51fc5823277f7c</code> 与 <code>df0e4f2ffd81a8c4df478628ddbf9af2152c8d26</code>，收录公开录用稿及作者选择公开的拒稿记录。主题词命中率来自<a href="benchmarks/iclr2026-openreview-incidence-receipt.json">独立的 ICLR 2026 收据</a>，分母为关联后的 <code>19,473</code> 篇有分投稿。</p>
+        <p data-lang-en>Mirrors are pinned to <code>50246193d6c542a110ea0e681d51fc5823277f7c</code> and <code>df0e4f2ffd81a8c4df478628ddbf9af2152c8d26</code>, covering accepted papers and author-opted-in public rejections. Topic mention rates come from the <a href="benchmarks/iclr2026-openreview-incidence-receipt.json">separate ICLR 2026 receipt</a> over <code>19,473</code> joined scored papers.</p>
       </div>
 
       <div id="case-groundtruth" class="case-pane" style="display:none;">
@@ -757,15 +759,16 @@ academic-research-kernel lint-submission ./manuscript/main.tex --venue iclr --ph
         <span data-lang-zh>作者：Junfu Shi (SJF, <code>xngg1021</code>) · 许可证：<a href="../LICENSE">Source Lineage License 1.0</a></span>
         <span data-lang-en>Author: Junfu Shi (SJF, <code>xngg1021</code>) · License: <a href="../LICENSE">Source Lineage License 1.0</a></span>
       </div>
-      <div>Python 3.10–3.14 · SQLite STRICT + WAL · 24 MCP Tools · 26 JSON Schemas</div>
+      <div>v3.3.0 · Python 3.10–3.15 · SQLite STRICT + WAL · 24 MCP Tools · 26 JSON Schemas</div>
     </footer>
   </div>
 
   <script>
     const HOST_SNIPPETS = {
-      cli: `uv tool install "academic-research-kernel[research]==3.2.0"\nacademic-research-kernel doctor --json\nacademic-research-kernel verify-work "10.1038/nature14539" --normalize-only\nacademic-research-kernel lint-submission ./manuscript/main.tex --venue iclr --phase submission --check-academic-style`,
-      claude: `# Ephemeral launch via uvx (zero manual venv management)\nclaude mcp add academic-research-kernel -- uvx --from "academic-research-kernel[research]==3.2.0" academic-research-kernel-mcp\n\n# Or wire to an installed binary\nclaude mcp add academic-research-kernel -- academic-research-kernel-mcp`,
-      codex: `codex mcp add academic-research-kernel -- uvx --from "academic-research-kernel[research]==3.2.0" academic-research-kernel-mcp`,
+      cli: `# Install latest published release from PyPI (or from a local 3.3.0 checkout via: uv tool install ".[research]" or base uv tool install .)\nuv tool install "academic-research-kernel[research]"\nacademic-research-kernel doctor --json\nacademic-research-kernel verify-work "10.1038/nature14539" --normalize-only\nacademic-research-kernel lint-submission ./manuscript/main.tex --venue iclr --phase submission --check-academic-style`,
+      python: `# Run inside a Python environment with academic-research-kernel >= 3.3.0 installed\n# (e.g. uv pip install . inside a local 3.3.0 checkout; uv tool install isolates CLI binaries only)\nfrom academic_research_kernel.mcp_server import replay_quantitative\n\n# Pure calculation replay: no SQLite connection opened, no execution_id minted\nres = replay_quantitative(\n    "academic_recompute_statistics",\n    {"t_stat": 2.43, "df": 1315, "p_value_literal": "p = 0.0152"},\n)\nprint(res["kernel_version"], res["outputs"]["consistent"])`,
+      claude: `# Ephemeral launch via uvx (zero manual venv management)\nclaude mcp add academic-research-kernel -- uvx --from "academic-research-kernel[research]" academic-research-kernel-mcp\n\n# Or wire to an installed binary\nclaude mcp add academic-research-kernel -- academic-research-kernel-mcp`,
+      codex: `codex mcp add academic-research-kernel -- uvx --from "academic-research-kernel[research]" academic-research-kernel-mcp`,
       cursor: `{\n  "mcpServers": {\n    "academic-research-kernel": {\n      "command": "academic-research-kernel-mcp",\n      "args": []\n    }\n  }\n}`,
       hermes: `hermes plugins install xngg1021/academic-research-kernel --no-enable\nhermes plugins enable academic-skills`
     };
